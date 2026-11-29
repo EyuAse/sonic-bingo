@@ -2287,6 +2287,122 @@ router.post('/agents/:id/status', requireAdmin, async (req: AuthenticatedRequest
   }
 });
 
+/**
+ * Agents Desk: Direct Admin Float Adjustment (Add or Deduct Agent Wallet Balance)
+ */
+router.post('/agents/:id/adjust-float', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  try {
+    const { id } = req.params;
+    const rawType = String(req.body?.type || '').toLowerCase();
+    const adjType = rawType === 'add' || rawType === 'deduct' ? rawType : null;
+    const adjAmount = Number(Number(req.body?.amount || 0).toFixed(2));
+    const reason = String(req.body?.reason || '').trim();
+
+    if (!adjType) {
+      return res.status(400).json({ success: false, error: 'Adjustment type must be "add" or "deduct"' });
+    }
+    if (!Number.isFinite(adjAmount) || adjAmount <= 0 || adjAmount > 10000000) {
+      return res.status(400).json({ success: false, error: 'Amount must be greater than 0 and at most 10,000,000 ETB' });
+    }
+    if (!reason) {
+      return res.status(400).json({ success: false, error: 'Adjustment reason is required' });
+    }
+
+    const result = await withTransaction(async (client) => {
+      const agRes = await client.query<{
+        id: string;
+        user_id: string;
+        agent_code: string;
+        wallet_balance: string;
+        low_balance_threshold: string | null;
+        low_balance_alert_sent: boolean | null;
+      }>(
+        `SELECT id, user_id, agent_code, wallet_balance, low_balance_threshold, low_balance_alert_sent
+         FROM agent_profiles
+         WHERE id = $1
+         FOR UPDATE`,
+        [id]
+      );
+
+      if (agRes.rows.length === 0) {
+        const err: any = new Error('Agent not found');
+        err.statusCode = 404;
+        throw err;
+      }
+
+      const ag = agRes.rows[0];
+      const currentBal = parseFloat(ag.wallet_balance || '0');
+      const lowThresh = parseFloat(ag.low_balance_threshold || '5000');
+
+      if (adjType === 'deduct' && adjAmount > currentBal) {
+        const err: any = new Error(`Insufficient float balance (Available: ${currentBal.toFixed(2)} ETB)`);
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const newBal = Number((adjType === 'add' ? currentBal + adjAmount : currentBal - adjAmount).toFixed(2));
+      const nextAlertSent = newBal > lowThresh ? false : Boolean(ag.low_balance_alert_sent);
+
+      await client.query(
+        `UPDATE agent_profiles
+         SET wallet_balance = $1,
+             low_balance_alert_sent = $2,
+             updated_at = NOW()
+         WHERE id = $3`,
+        [newBal, nextAlertSent, ag.id]
+      );
+
+      const refCode = `ADJ-FLT-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+      const signedAmount = adjType === 'add' ? adjAmount : -adjAmount;
+      const adminLabel = req.user?.fullName || 'Admin';
+
+      await client.query(
+        `INSERT INTO wallet_transactions (
+          user_id, type, amount, balance_after, reference_code, status, payment_method, description
+        ) VALUES ($1, 'admin_adjustment', $2, $3, $4, 'completed', 'Admin', $5)`,
+        [
+          ag.user_id,
+          signedAmount,
+          newBal,
+          refCode,
+          `[ADMIN FLOAT ${adjType === 'add' ? '+' : '-'}] ${adjAmount.toFixed(2)} ETB (${reason}) by ${adminLabel}`
+        ]
+      );
+
+      return {
+        agentId: ag.id,
+        userId: ag.user_id,
+        agentCode: ag.agent_code,
+        previousBalance: currentBal,
+        newBalance: newBal,
+        signedAmount,
+        refCode
+      };
+    });
+
+    io.to(`user_${result.userId}`).emit('agent_wallet_updated', {
+      agentId: result.agentId,
+      walletBalance: result.newBalance,
+      message: `Admin ${adjType === 'add' ? 'added' : 'deducted'} ${adjAmount.toFixed(2)} ETB float (${reason})`
+    });
+    io.emit(`agent_${result.agentId}_balance`, {
+      type: 'admin_float_adjustment',
+      amount: result.signedAmount,
+      newBalance: result.newBalance,
+      reason
+    });
+
+    return res.json({
+      success: true,
+      message: `Float ${adjType === 'add' ? 'credited' : 'deducted'}: ${adjAmount.toFixed(2)} ETB (New float: ${result.newBalance.toFixed(2)} ETB)`,
+      ...result
+    });
+  } catch (error: any) {
+    console.error('❌ [Admin Agent Adjust Float Error]:', error);
+    return res.status(error?.statusCode || 500).json({ success: false, error: error?.message || 'Failed to adjust agent float' });
+  }
+});
+
 router.get('/agents/recharges', requireAdmin, async (req, res) => {
   try {
     const status = req.query.status as string;

@@ -1412,6 +1412,22 @@ export const apiClient = {
       return handleResponse<{ success: boolean; agent?: any; message?: string; error?: string }>(res);
     },
 
+    async adjustAgentFloat(id: string, payload: { type: 'add' | 'deduct'; amount: number; reason: string }) {
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/agents/${id}/adjust-float`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...adminHeaders },
+        body: JSON.stringify(payload)
+      });
+      return handleResponse<{
+        success: boolean;
+        newBalance?: number;
+        previousBalance?: number;
+        message?: string;
+        error?: string;
+      }>(res);
+    },
+
     // Agent Float Recharges
     async getAgentRechargeKPIs() {
       const adminHeaders = await getAdminAuthHeader();

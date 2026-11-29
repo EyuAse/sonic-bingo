@@ -116,6 +116,13 @@ export const AgentsDesk: React.FC = () => {
   // Share Credentials Modal
   const [showShareModal, setShowShareModal] = useState<boolean>(false);
 
+  // Adjust Float Modal State
+  const [showFloatModal, setShowFloatModal] = useState<boolean>(false);
+  const [floatAdjType, setFloatAdjType] = useState<'add' | 'deduct'>('add');
+  const [floatAdjAmount, setFloatAdjAmount] = useState<string>('');
+  const [floatAdjReason, setFloatAdjReason] = useState<string>('');
+  const [isSavingFloat, setIsSavingFloat] = useState<boolean>(false);
+
   // Helpers
   const formatNumber = (num: number) => Number(num || 0).toLocaleString('en-US');
   const getInitials = (name: string) => {
@@ -333,6 +340,51 @@ export const AgentsDesk: React.FC = () => {
       showToast('❌ Error updating agent profile');
     } finally {
       setIsSavingEdit(false);
+    }
+  };
+
+  const handleOpenFloatModal = (mode: 'add' | 'deduct' = 'add') => {
+    if (!selectedAgent) return;
+    setFloatAdjType(mode);
+    setFloatAdjAmount('');
+    setFloatAdjReason('');
+    setShowFloatModal(true);
+  };
+
+  const handleSubmitFloatAdjust = async () => {
+    if (!selectedAgent) return;
+    const amt = parseFloat(floatAdjAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      showToast('⚠️ Enter a valid positive ETB amount');
+      return;
+    }
+    if (floatAdjType === 'deduct' && amt > Number(selectedAgent.wallet_balance || 0)) {
+      showToast('⚠️ Deduct amount exceeds current agent float');
+      return;
+    }
+    if (!floatAdjReason.trim()) {
+      showToast('⚠️ Please provide a reason for this float adjustment');
+      return;
+    }
+
+    setIsSavingFloat(true);
+    try {
+      const res = await apiClient.admin.adjustAgentFloat(selectedAgent.id, {
+        type: floatAdjType,
+        amount: amt,
+        reason: floatAdjReason.trim()
+      });
+      if (res && res.success) {
+        showToast(`✓ ${res.message || 'Agent float updated'}`);
+        setShowFloatModal(false);
+        fetchAgents();
+      } else {
+        showToast(`❌ ${res?.error || 'Failed to adjust agent float'}`);
+      }
+    } catch (err: any) {
+      showToast(`❌ ${err?.message || 'Error adjusting agent float'}`);
+    } finally {
+      setIsSavingFloat(false);
     }
   };
 
@@ -798,17 +850,15 @@ export const AgentsDesk: React.FC = () => {
               </div>
             </div>
 
-            {/* Float Recharge Action */}
+            {/* Float Adjustment Action */}
             <div className="row" style={{ marginTop: '12px', gap: '8px' }}>
               <button
                 type="button"
                 className="enqu-btn-primary"
                 style={{ padding: '8px 16px', fontSize: '13px' }}
-                onClick={() => {
-                  showToast(`Open Agent Recharges to credit float to ${selectedAgent.agent_code}`);
-                }}
+                onClick={() => handleOpenFloatModal('add')}
               >
-                Recharge wallet
+                Adjust Float (+/-)
               </button>
               <button
                 type="button"
@@ -1551,6 +1601,132 @@ export const AgentsDesk: React.FC = () => {
                 onClick={() => setShowShareModal(false)}
               >
                 Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 8. ADJUST AGENT FLOAT MODAL */}
+      {showFloatModal && selectedAgent && (
+        <div className="modalbg" onClick={() => !isSavingFloat && setShowFloatModal(false)}>
+          <div className="modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '440px' }}>
+            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', fontWeight: 800 }}>
+                Adjust Float · {selectedAgent.agent_code}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowFloatModal(false)}
+                disabled={isSavingFloat}
+                style={{ background: 'none', border: 'none', fontSize: '20px', cursor: 'pointer', color: 'var(--mute)' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ fontSize: '13px', color: 'var(--mute)', marginTop: '4px', marginBottom: '14px' }}>
+              Agent: <b>{selectedAgent.full_name}</b> · Current Float: <b>{formatNumber(selectedAgent.wallet_balance)} ETB</b>
+            </div>
+
+            <div className="row" style={{ gap: '8px', marginBottom: '14px' }}>
+              <button
+                type="button"
+                className={floatAdjType === 'add' ? 'enqu-btn-primary' : 'enqu-btn-secondary'}
+                style={{ flex: 1, padding: '8px 12px', fontSize: '13px' }}
+                onClick={() => setFloatAdjType('add')}
+              >
+                + Add Float
+              </button>
+              <button
+                type="button"
+                className={floatAdjType === 'deduct' ? 'enqu-btn-primary' : 'enqu-btn-secondary'}
+                style={{
+                  flex: 1,
+                  padding: '8px 12px',
+                  fontSize: '13px',
+                  ...(floatAdjType === 'deduct' ? { background: '#b0302f', borderColor: '#b0302f' } : {})
+                }}
+                onClick={() => setFloatAdjType('deduct')}
+              >
+                - Deduct Float
+              </button>
+            </div>
+
+            <div style={{ marginBottom: '12px' }}>
+              <label className="enqu-form-label">Amount (ETB)</label>
+              <input
+                type="number"
+                min="0.01"
+                step="0.01"
+                placeholder="e.g. 5000"
+                className="enqu-panel-input"
+                value={floatAdjAmount}
+                onChange={e => setFloatAdjAmount(e.target.value)}
+              />
+            </div>
+
+            <div style={{ marginBottom: '14px' }}>
+              <label className="enqu-form-label">Reason (Required)</label>
+              <input
+                type="text"
+                placeholder={floatAdjType === 'add' ? 'e.g. Manual cash top-up' : 'e.g. Cash settlement / correction'}
+                className="enqu-panel-input"
+                value={floatAdjReason}
+                onChange={e => setFloatAdjReason(e.target.value)}
+              />
+            </div>
+
+            {(() => {
+              const cur = Number(selectedAgent.wallet_balance || 0);
+              const amt = parseFloat(floatAdjAmount) || 0;
+              const next = floatAdjType === 'add' ? cur + amt : cur - amt;
+              const isOver = floatAdjType === 'deduct' && amt > cur;
+              return (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    fontSize: '12.5px',
+                    background: isOver ? 'rgba(176,48,47,0.1)' : 'rgba(61,220,151,0.08)',
+                    border: `1px solid ${isOver ? 'rgba(176,48,47,0.35)' : 'rgba(61,220,151,0.25)'}`,
+                    marginBottom: '16px'
+                  }}
+                >
+                  {isOver ? (
+                    <span style={{ color: '#b0302f', fontWeight: 700 }}>
+                      Insufficient float: cannot deduct {formatNumber(amt)} ETB from {formatNumber(cur)} ETB.
+                    </span>
+                  ) : (
+                    <span>
+                      New Float Preview: <b>{formatNumber(next)} ETB</b>
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+
+            <div className="row" style={{ justifyContent: 'flex-end', gap: '8px' }}>
+              <button
+                type="button"
+                className="enqu-btn-secondary"
+                onClick={() => setShowFloatModal(false)}
+                disabled={isSavingFloat}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="enqu-btn-primary"
+                onClick={handleSubmitFloatAdjust}
+                disabled={
+                  isSavingFloat ||
+                  !(parseFloat(floatAdjAmount) > 0) ||
+                  !floatAdjReason.trim() ||
+                  (floatAdjType === 'deduct' && parseFloat(floatAdjAmount) > Number(selectedAgent.wallet_balance || 0))
+                }
+              >
+                {isSavingFloat ? 'Saving...' : floatAdjType === 'add' ? 'Confirm Add Float' : 'Confirm Deduct Float'}
               </button>
             </div>
           </div>
