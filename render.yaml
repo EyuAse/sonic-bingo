@@ -32,5 +32,5 @@ services:
       - key: CLOUDFLARE_FRONTEND_URL
         value: https://sonic-bingo.asoeyo029.workers.dev
       - key: VITE_BACKEND_URL
-        value: https://sonic-bingo.onrender.com
+        value: https://sonic-bingo-ut9y.onrender.com
 

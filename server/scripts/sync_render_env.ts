@@ -41,7 +41,7 @@ const envVars = [
   },
   {
     key: 'VITE_BACKEND_URL',
-    value: 'https://sonic-bingo.onrender.com'
+    value: 'https://sonic-bingo-ut9y.onrender.com'
   },
   {
     key: 'NODE_ENV',

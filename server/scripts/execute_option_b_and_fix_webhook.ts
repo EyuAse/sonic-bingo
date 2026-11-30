@@ -209,9 +209,9 @@ async function fixSMSGateWebhook() {
   const webhooks: any = await listRes.json();
   console.log('Current webhooks on SMSGate:', webhooks);
 
-  // 2. Delete old suspended webhooks pointing to sonic-bingo-enod
+  // 2. Delete old suspended webhooks pointing to previous Render URLs
   for (const hook of (Array.isArray(webhooks) ? webhooks : [])) {
-    if (hook.url.includes('sonic-bingo-enod.onrender.com') || hook.url.includes('bingo-mini-app-3li9')) {
+    if (hook.url.includes('sonic-bingo-enod.onrender.com') || hook.url.includes('bingo-mini-app-3li9') || hook.url.includes('sonic-bingo.onrender.com')) {
       console.log(`Deleting stale webhook [${hook.id}] -> ${hook.url}...`);
       const delRes = await fetch(`https://api.sms-gate.app/3rdparty/v1/webhooks/${hook.id}`, {
         method: 'DELETE',
@@ -221,8 +221,8 @@ async function fixSMSGateWebhook() {
     }
   }
 
-  // 3. Register the new LIVE webhook URL: https://sonic-bingo.onrender.com
-  const liveWebhookUrl = 'https://sonic-bingo.onrender.com/api/webhooks/telebirr-sms?secret=telebirr_secret_sonic_2026';
+  // 3. Register the new LIVE webhook URL: https://sonic-bingo-ut9y.onrender.com
+  const liveWebhookUrl = 'https://sonic-bingo-ut9y.onrender.com/api/webhooks/telebirr-sms?secret=telebirr_secret_sonic_2026';
   console.log(`\nRegistering new LIVE webhook -> ${liveWebhookUrl}...`);
 
   const createRes = await fetch('https://api.sms-gate.app/3rdparty/v1/webhooks', {
