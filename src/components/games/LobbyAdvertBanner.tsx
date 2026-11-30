@@ -1,64 +1,64 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { useApp } from '../../context/AppContext.tsx';
 import { useLanguage } from '../../context/LanguageContext.tsx';
 import { telegramService } from '../../services/telegramService.ts';
 import { StakeRoomSelectorModal } from './StakeRoomSelectorModal.tsx';
 
 export const LobbyAdvertBanner: React.FC = () => {
   const { lang } = useLanguage();
+  const { switchPage } = useApp();
+  const [activeSlide, setActiveSlide] = useState(0);
   const [showStakeModal, setShowStakeModal] = useState(false);
+  const [focused, setFocused] = useState(false);
 
-  const handleOpenBingo = () => {
+  useEffect(() => {
+    if (focused || showStakeModal) return;
+    const timer = window.setInterval(() => setActiveSlide((slide) => (slide + 1) % 2), 3000);
+    return () => window.clearInterval(timer);
+  }, [focused, showStakeModal]);
+
+  const openGame = () => {
     telegramService.triggerHaptic('medium');
-    setShowStakeModal(true);
+    if (activeSlide === 0) setShowStakeModal(true);
+    else switchPage('keno');
   };
 
   return (
     <>
-      <div
+      <button
+        type="button"
         className="lobby-v2-advert-banner"
-        onClick={handleOpenBingo}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            handleOpenBingo();
-          }
-        }}
-        aria-label={lang === 'am' ? 'ቢንጎ ጨዋታ - አሁን ይጫወቱ' : 'Bingo Game - Play Now'}
+        onClick={openGame}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
+        aria-label={lang === 'am'
+          ? `${activeSlide === 0 ? 'ቢንጎ' : 'ኬኖ'} ጨዋታ - አሁን ይጫወቱ`
+          : `${activeSlide === 0 ? 'Bingo' : 'Keno'} Game - Play Now`}
       >
-        <div className="lobby-v2-advert-glow" aria-hidden="true" />
-        <div className="lobby-v2-advert-left">
-          <div className="lobby-v2-advert-headline">
-            <span className="advert-word-top">{lang === 'am' ? 'ቢንጎ' : 'BINGO'}</span>
-            <span className="advert-word-bottom">{lang === 'am' ? 'ጨዋታ' : 'GAME'}</span>
-          </div>
-          <p className="lobby-v2-advert-sub">
-            {lang === 'am' ? 'ይጫወቱ • ያሸንፉ • ይደሰቱ' : 'Play • Win • Enjoy'}
-          </p>
-          <button
-            type="button"
-            className="lobby-v2-advert-cta"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenBingo();
-            }}
-          >
-            <span>{lang === 'am' ? 'አሁን ይጫወቱ' : 'Play Now'}</span>
-            <span aria-hidden="true">▶</span>
-          </button>
-        </div>
-
-        <div className="lobby-v2-advert-right" aria-hidden="true">
-          <span>{lang === 'am' ? 'ማስታወቂያ' : 'Advert'}</span>
-          <span>{lang === 'am' ? 'እዚህ' : 'Here'}</span>
-        </div>
-      </div>
-
-      <StakeRoomSelectorModal
-        isOpen={showStakeModal}
-        onClose={() => setShowStakeModal(false)}
-      />
+        <span className="lobby-v2-advert-track" style={{ transform: `translateX(-${activeSlide * 100}%)` }}>
+          {['bingo', 'keno'].map((game) => (
+            <span className="lobby-v2-advert-slide" key={game} aria-hidden="true">
+              <span className="lobby-v2-advert-glow" />
+              <span className="lobby-v2-advert-left">
+                <span className="lobby-v2-advert-headline">
+                  <span className="advert-word-top">{lang === 'am' ? (game === 'bingo' ? 'ቢንጎ' : 'ኬኖ') : game.toUpperCase()}</span>
+                  <span className="advert-word-bottom">{lang === 'am' ? 'ጨዋታ' : 'GAME'}</span>
+                </span>
+                <span className="lobby-v2-advert-sub">{lang === 'am' ? 'ይጫወቱ • ያሸንፉ • ይደሰቱ' : 'Play • Win • Enjoy'}</span>
+                <span className="lobby-v2-advert-cta">
+                  <span>{lang === 'am' ? 'አሁን ይጫወቱ' : 'Play Now'}</span>
+                  <span>▶</span>
+                </span>
+              </span>
+              <span className="lobby-v2-advert-right">
+                <span>{lang === 'am' ? 'ማስታወቂያ' : 'Advert'}</span>
+                <span>{lang === 'am' ? 'እዚህ' : 'Here'}</span>
+              </span>
+            </span>
+          ))}
+        </span>
+      </button>
+      <StakeRoomSelectorModal isOpen={showStakeModal} onClose={() => setShowStakeModal(false)} />
     </>
   );
 };

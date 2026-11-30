@@ -1168,16 +1168,37 @@ nav.lobby-fresh-bottom-nav .fresh-nav-item {
 .lobby-v2-advert-banner {
   position: relative;
   overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 16px 20px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  text-align: left;
+  font: inherit;
   border-radius: 18px;
   background: linear-gradient(135deg, #b80a15 0%, #dc1422 52%, #a80812 100%);
   box-shadow: 0 8px 22px rgba(184, 10, 21, 0.26);
   cursor: pointer;
   user-select: none;
+}
+
+.lobby-v2-advert-track {
+  display: flex;
+  width: 100%;
+  transition: transform 450ms ease-in-out;
+}
+
+.lobby-v2-advert-slide {
+  position: relative;
+  display: flex;
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-v2-advert-track { transition: none; }
 }
 
 .lobby-v2-advert-glow {
