@@ -1,88 +1,138 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext.tsx';
+import { useLanguage } from '../../context/LanguageContext.tsx';
+import { telegramService } from '../../services/telegramService.ts';
+import { StakeRoomSelectorModal } from './StakeRoomSelectorModal.tsx';
+import { LobbyGameMode } from './GameModeSwitcher.tsx';
 
-interface GameCardItem {
-  id: string;
+interface PopularGameTile {
+  id: Exclude<LobbyGameMode, 'all'>;
   title: string;
-  subtitle: string;
+  titleAm: string;
   img: string;
-  playerCount: string;
-  tag?: string;
+  arrowBg: string;
+  comingSoon?: boolean;
 }
 
-const gameList: GameCardItem[] = [
+const POPULAR_GAMES: PopularGameTile[] = [
   {
-    id: 'aviator',
-    title: 'Aviator',
-    subtitle: 'Crash Multiplier',
-    img: '/assets/images/aviator.png',
-    playerCount: '312',
-    tag: 'SOON'
+    id: 'bingo',
+    title: 'Bingo',
+    titleAm: 'ቢንጎ',
+    img: '/assets/images/lobby-bingo-75-tile.jpg',
+    arrowBg: '#dc2626'
   },
   {
-    id: 'chicken-road',
-    title: 'Chicken Road',
-    subtitle: 'Mini Arcade',
-    img: '/assets/images/chicken-road.jpg',
-    playerCount: '278',
-    tag: 'SOON'
+    id: 'keno',
+    title: 'Keno',
+    titleAm: 'ኬኖ',
+    img: '/assets/images/lobby-keno-20-80-tile.jpg',
+    arrowBg: '#16a34a'
+  },
+  {
+    id: 'spin',
+    title: 'Spin',
+    titleAm: 'ስፒን',
+    img: '/assets/images/lobby-spin-wheel-tile.jpg',
+    arrowBg: '#9333ea',
+    comingSoon: true
+  },
+  {
+    id: 'crash',
+    title: 'Crash',
+    titleAm: 'ክራሽ',
+    img: '/assets/images/lobby-crash-dice-tile.jpg',
+    arrowBg: '#2563eb',
+    comingSoon: true
   }
 ];
 
-export const MoreGamesGrid: React.FC = () => {
-  const { showToast } = useApp();
+interface MoreGamesGridProps {
+  onSelectMode?: (mode: LobbyGameMode) => void;
+}
 
-  const handleGameClick = (game: GameCardItem) => {
-    showToast(`🚀 ${game.title} is coming soon! Instant Play will be unlocked in the next release.`);
+export const MoreGamesGrid: React.FC<MoreGamesGridProps> = ({ onSelectMode }) => {
+  const { switchPage, showToast } = useApp();
+  const { lang } = useLanguage();
+  const [showStakeModal, setShowStakeModal] = useState(false);
+
+  const handleTileClick = (tile: PopularGameTile) => {
+    telegramService.triggerHaptic('medium');
+    if (tile.id === 'bingo') {
+      setShowStakeModal(true);
+      return;
+    }
+    if (tile.id === 'keno') {
+      switchPage('keno');
+      return;
+    }
+    showToast(
+      lang === 'am'
+        ? `🚀 ${tile.titleAm} በቅርቡ ይመጣል!`
+        : `🚀 ${tile.title} is coming soon!`
+    );
   };
 
   return (
-    <section className="fresh-more-games-section">
-      {/* Section Header: All Games | View All ➔ */}
-      <div className="fresh-games-section-header">
-        <div className="section-title-left">
-          <span className="lemon-emoji-title games-emoji-title">🎮</span>
-          <h2 className="title-text-bold">More Games</h2>
+    <>
+      <section className="lobby-v2-popular-section">
+        <div className="lobby-v2-popular-header">
+          <div className="lobby-v2-popular-title">
+            <span className="popular-fire-dot" aria-hidden="true">🔥</span>
+            <h2>{lang === 'am' ? 'ተወዳጅ ጨዋታዎች' : 'Popular Games'}</h2>
+          </div>
+
+          <button
+            type="button"
+            className="lobby-v2-view-all"
+            onClick={() => {
+              telegramService.triggerHaptic('light');
+              if (onSelectMode) {
+                onSelectMode('all');
+              } else {
+                setShowStakeModal(true);
+              }
+            }}
+          >
+            <span>{lang === 'am' ? 'ሁሉንም ይመልከቱ' : 'View All'}</span>
+            <span aria-hidden="true">→</span>
+          </button>
         </div>
 
-        <button
-          type="button"
-          className="btn-view-all-green"
-          onClick={() => showToast('✨ Showing all upcoming mini-games!')}
-        >
-          <span>View All</span>
-          <i className="fa-solid fa-arrow-right"></i>
-        </button>
-      </div>
-
-      {/* 2x2 Grid of Game Cards */}
-      <div className="fresh-game-cards-grid">
-        {gameList.map(game => (
-          <div
-            key={game.id}
-            className="fresh-mini-game-card"
-            onClick={() => handleGameClick(game)}
-          >
-            {/* Image Artwork Container */}
-            <div className="game-card-thumbnail-wrap">
-              <img src={game.img} alt={game.title} className="game-card-img" />
-
-              {/* Player Count & SOON Badge */}
-              <div className="game-card-top-pill">
-                <i className="fa-solid fa-user-group"></i>
-                <span>{game.playerCount}</span>
-                {game.tag && <span className="tag-soon-mini">{game.tag}</span>}
+        <div className="lobby-v2-popular-grid">
+          {POPULAR_GAMES.map((game) => (
+            <button
+              key={game.id}
+              type="button"
+              className="lobby-v2-popular-card"
+              onClick={() => handleTileClick(game)}
+            >
+              <img
+                src={game.img}
+                alt={game.title}
+                className="lobby-v2-popular-img"
+                loading="lazy"
+              />
+              <div className="lobby-v2-popular-scrim" aria-hidden="true" />
+              <div className="lobby-v2-popular-footer">
+                <span className="popular-name">{lang === 'am' ? game.titleAm : game.title}</span>
+                <span
+                  className="popular-arrow-circle"
+                  style={{ background: game.arrowBg }}
+                  aria-hidden="true"
+                >
+                  →
+                </span>
               </div>
-            </div>
+            </button>
+          ))}
+        </div>
+      </section>
 
-            {/* Game Meta Labels */}
-            <div className="game-card-meta">
-              <h3 className="game-card-name">{game.title}</h3>
-              <span className="game-card-category">{game.subtitle}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
+      <StakeRoomSelectorModal
+        isOpen={showStakeModal}
+        onClose={() => setShowStakeModal(false)}
+      />
+    </>
   );
 };

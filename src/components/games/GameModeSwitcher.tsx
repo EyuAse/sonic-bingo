@@ -1,74 +1,47 @@
 import React from 'react';
 import { telegramService } from '../../services/telegramService.ts';
 
-export type LobbyGameMode = 'bingo' | 'keno';
+export type LobbyGameMode = 'all' | 'bingo' | 'keno' | 'spin' | 'crash';
 
 interface GameModeSwitcherProps {
   activeMode: LobbyGameMode;
   onSelectMode: (mode: LobbyGameMode) => void;
+  allLabel?: string;
   bingoLabel?: string;
   kenoLabel?: string;
+  spinLabel?: string;
+  crashLabel?: string;
 }
 
-export const BingoBallIcon75: React.FC = () => (
-  <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" className="game-mode-ball-svg">
-    <defs>
-      <radialGradient id="bingoBallGrad75" cx="35%" cy="28%" r="68%">
-        <stop offset="0%" stopColor="#64748b" />
-        <stop offset="35%" stopColor="#1e293b" />
-        <stop offset="80%" stopColor="#090f1d" />
-        <stop offset="100%" stopColor="#020617" />
-      </radialGradient>
-    </defs>
-    <circle cx="16" cy="16" r="15" fill="url(#bingoBallGrad75)" stroke="rgba(255,255,255,0.28)" strokeWidth="1" />
-    <ellipse cx="12" cy="8.5" rx="6.5" ry="3.2" fill="rgba(255,255,255,0.35)" transform="rotate(-18 12 8.5)" />
-    <circle cx="16" cy="16.5" r="10" fill="none" stroke="rgba(226,232,240,0.65)" strokeWidth="1.2" />
-    <text
-      x="16"
-      y="20.2"
-      textAnchor="middle"
-      fill="#ffffff"
-      fontSize="11.5"
-      fontWeight="900"
-      fontFamily="Outfit, Inter, system-ui, sans-serif"
-    >
+const MiniChipIcon: React.FC = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" className="lobby-v2-cat-icon">
+    <circle cx="12" cy="12" r="10.5" fill="#d91220" stroke="#ffffff" strokeWidth="1.6" strokeDasharray="3 2" />
+    <circle cx="12" cy="12" r="6.2" fill="#8f0b14" />
+    <text x="12" y="14.5" textAnchor="middle" fill="#ffffff" fontSize="6.8" fontWeight="900">
       75
     </text>
   </svg>
 );
 
-export const KenoBallIcon80: React.FC = () => (
-  <svg width="26" height="26" viewBox="0 0 32 32" aria-hidden="true" className="game-mode-ball-svg">
-    <defs>
-      <radialGradient id="kenoBallGrad80" cx="35%" cy="28%" r="68%">
-        <stop offset="0%" stopColor="#5eead4" />
-        <stop offset="35%" stopColor="#0f766e" />
-        <stop offset="80%" stopColor="#064e3b" />
-        <stop offset="100%" stopColor="#022c22" />
-      </radialGradient>
-    </defs>
-    <circle cx="16" cy="16" r="15" fill="url(#kenoBallGrad80)" stroke="rgba(110,231,183,0.5)" strokeWidth="1" />
-    <ellipse cx="12" cy="8.5" rx="6.5" ry="3.2" fill="rgba(255,255,255,0.38)" transform="rotate(-18 12 8.5)" />
-    <circle cx="16" cy="16.5" r="10" fill="none" stroke="rgba(167,243,208,0.75)" strokeWidth="1.2" />
-    <text
-      x="16"
-      y="20.2"
-      textAnchor="middle"
-      fill="#ffffff"
-      fontSize="11.5"
-      fontWeight="900"
-      fontFamily="Outfit, Inter, system-ui, sans-serif"
-    >
-      80
-    </text>
+const MiniDiceIcon: React.FC = () => (
+  <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" className="lobby-v2-cat-icon">
+    <rect x="3" y="3" width="18" height="18" rx="4" fill="#ffffff" />
+    <circle cx="8.2" cy="8.2" r="1.7" fill="#b91c1c" />
+    <circle cx="12" cy="12" r="1.7" fill="#b91c1c" />
+    <circle cx="15.8" cy="15.8" r="1.7" fill="#b91c1c" />
+    <circle cx="15.8" cy="8.2" r="1.7" fill="#b91c1c" />
+    <circle cx="8.2" cy="15.8" r="1.7" fill="#b91c1c" />
   </svg>
 );
 
 export const GameModeSwitcher: React.FC<GameModeSwitcherProps> = ({
   activeMode,
   onSelectMode,
+  allLabel = 'All Games',
   bingoLabel = 'Bingo',
-  kenoLabel = 'Keno'
+  kenoLabel = 'Keno',
+  spinLabel = 'Spin',
+  crashLabel = 'Crash'
 }) => {
   const handleSelect = (mode: LobbyGameMode) => {
     if (mode !== activeMode) {
@@ -78,15 +51,25 @@ export const GameModeSwitcher: React.FC<GameModeSwitcherProps> = ({
   };
 
   return (
-    <div className="game-mode-switcher-pill" role="tablist" aria-label="Select Game">
+    <div className="lobby-v2-category-bar" role="tablist" aria-label="Game Categories">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeMode === 'all'}
+        className={`lobby-v2-cat-btn ${activeMode === 'all' ? 'active' : ''}`}
+        onClick={() => handleSelect('all')}
+      >
+        <span>{allLabel}</span>
+      </button>
+
       <button
         type="button"
         role="tab"
         aria-selected={activeMode === 'bingo'}
-        className={`game-mode-pill-btn ${activeMode === 'bingo' ? 'active' : ''}`}
+        className={`lobby-v2-cat-btn ${activeMode === 'bingo' ? 'active' : ''}`}
         onClick={() => handleSelect('bingo')}
       >
-        <BingoBallIcon75 />
+        <MiniChipIcon />
         <span>{bingoLabel}</span>
       </button>
 
@@ -94,11 +77,32 @@ export const GameModeSwitcher: React.FC<GameModeSwitcherProps> = ({
         type="button"
         role="tab"
         aria-selected={activeMode === 'keno'}
-        className={`game-mode-pill-btn ${activeMode === 'keno' ? 'active' : ''}`}
+        className={`lobby-v2-cat-btn ${activeMode === 'keno' ? 'active' : ''}`}
         onClick={() => handleSelect('keno')}
       >
-        <KenoBallIcon80 />
+        <MiniChipIcon />
         <span>{kenoLabel}</span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeMode === 'spin'}
+        className={`lobby-v2-cat-btn ${activeMode === 'spin' ? 'active' : ''}`}
+        onClick={() => handleSelect('spin')}
+      >
+        <span>{spinLabel}</span>
+      </button>
+
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeMode === 'crash'}
+        className={`lobby-v2-cat-btn ${activeMode === 'crash' ? 'active' : ''}`}
+        onClick={() => handleSelect('crash')}
+      >
+        <MiniDiceIcon />
+        <span>{crashLabel}</span>
       </button>
     </div>
   );

@@ -14,7 +14,7 @@ export const FastKenoHeroCard: React.FC = () => {
 
   return (
     <div
-      className="keno-home-hero-card"
+      className="lobby-v2-hero-card keno-theme"
       onClick={handleOpenKeno}
       role="button"
       tabIndex={0}
@@ -26,51 +26,39 @@ export const FastKenoHeroCard: React.FC = () => {
       }}
       aria-label={lang === 'am' ? 'ፈጣን ኬኖ ይጫወቱ' : 'Play Fast Keno'}
     >
-      {/* Background Hero Artwork using exact user image */}
-      <img
-        src="/assets/images/fast-keno-hero-exact.png"
-        alt="Fast Keno 80 and 70 Balls"
-        className="keno-home-hero-bg-img"
-        loading="eager"
-      />
+      <div className="lobby-v2-hero-left">
+        <span className="lobby-v2-hero-badge">
+          {lang === 'am' ? '80-ኳስ ፈጣን' : 'LIVE KENO'}
+        </span>
 
-      {/* Left emerald vignette ensures razor-sharp typography while balls shine on right */}
-      <div className="keno-home-hero-scrim" aria-hidden="true"></div>
-
-      {/* Left Overlay Content matching exact target reference */}
-      <div className="keno-home-hero-content">
-        <div className="keno-home-wordmark" aria-label="FASTKENO">
-          <span className="keno-word-fast">FAST</span>
-          <span className="keno-word-keno">KENO</span>
-        </div>
-
-        <p className="keno-home-subtitle">
-          {lang === 'am' ? (
-            <>
-              እድለኛ ቁጥሮችዎን ይምረጡና
-              <br />
-              ትልቅ ሽልማት ያሸንፉ!
-            </>
-          ) : (
-            <>
-              Pick your lucky numbers
-              <br />
-              and win big!
-            </>
-          )}
-        </p>
+        <h2 className="lobby-v2-hero-title">
+          {lang === 'am' ? 'ፈጣን ኬኖ' : 'Fast Keno'}
+        </h2>
 
         <button
           type="button"
-          className="btn-keno-home-cta"
+          className="lobby-v2-hero-cta"
           onClick={(e) => {
             e.stopPropagation();
             handleOpenKeno();
           }}
         >
-          <span>{lang === 'am' ? 'ኬኖ ይጫወቱ' : 'PLAY KENO'}</span>
-          <i className="fa-solid fa-arrow-right" aria-hidden="true"></i>
+          <span>{lang === 'am' ? 'ኬኖ ይጫወቱ' : 'Play Keno Now'}</span>
+          <span aria-hidden="true">→</span>
         </button>
+
+        <div className="lobby-v2-hero-stakes">
+          2 - 500 ETB • Up to 10,000x
+        </div>
+      </div>
+
+      <div className="lobby-v2-hero-art-wrap">
+        <img
+          src="/assets/images/lobby-keno-20-80-tile.jpg"
+          alt="Fast Keno 20 80"
+          className="lobby-v2-hero-art"
+          loading="eager"
+        />
       </div>
     </div>
   );
