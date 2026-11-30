@@ -3,8 +3,8 @@ import { useApp } from './context/AppContext.tsx';
 import { useAuth } from './context/AuthContext.tsx';
 import { useAdmin } from './context/AdminContext.tsx';
 import { useWallet } from './context/WalletContext.tsx';
-import { TopHeader } from './components/common/TopHeader.tsx';
 import { BalanceBar } from './components/common/BalanceBar.tsx';
+import { LanguageDropdown } from './components/common/LanguageDropdown.tsx';
 import { BottomNav } from './components/common/BottomNav.tsx';
 import { Toast } from './components/common/Toast.tsx';
 import { NewPlayerWelcomeModal } from './components/auth/NewPlayerWelcomeModal.tsx';
@@ -224,11 +224,11 @@ export const App: React.FC = () => {
 
   return (
     <div className={`app-container${isDedicatedGamePage ? ' dedicated-game-view' : ''}${currentPage === 'keno' ? ' is-keno-view' : ''}${isDesktop ? ' is-desktop-platform' : ''}`}>
-      {/* Top Header for all main game & user views (including Deposit & Withdraw) */}
-      {!isStandalonePage && !isSubpageWithoutHeader && !isDedicatedGamePage && <TopHeader />}
-
       {/* Balance Bar for all main game & user views (Hidden on Wallet, Deposit, Withdraw to avoid duplicate balance card) */}
       {!isStandalonePage && !isSubpage && !isDedicatedGamePage && currentPage !== 'wallet' && <BalanceBar />}
+      {(currentPage === 'wallet' || currentPage === 'deposit' || currentPage === 'withdraw') && (
+        <div className="page-language-selector"><LanguageDropdown /></div>
+      )}
 
       {/* Active Page View */}
       {currentPage === 'landing' && <LandingPage />}

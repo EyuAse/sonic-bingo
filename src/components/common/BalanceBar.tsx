@@ -2,6 +2,7 @@ import React from 'react';
 import { useWallet } from '../../context/WalletContext.tsx';
 import { useApp } from '../../context/AppContext.tsx';
 import { useLanguage } from '../../context/LanguageContext.tsx';
+import { LanguageDropdown } from './LanguageDropdown.tsx';
 
 export const BalanceBar: React.FC = () => {
   const { balance, bonus, isBalanceVisible, toggleBalanceVisibility } = useWallet();
@@ -13,10 +14,7 @@ export const BalanceBar: React.FC = () => {
   return (
     <div className="lobby-balance-bar-wrapper">
       <div className="lobby-fresh-balance-bar">
-        {/* Left: Obsidian Squircle with Rich Metallic Golden Wallet Icon */}
-        <div className="balance-wallet-obsidian-squircle" aria-hidden="true">
-          <i className="fa-solid fa-wallet"></i>
-        </div>
+        <LanguageDropdown />
 
         {/* Center: Total Playable Amount, Eye Toggle & Bonus Badge */}
         <div className="balance-amount-center">
