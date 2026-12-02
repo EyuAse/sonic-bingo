@@ -2718,16 +2718,16 @@ class BingoGameEngine {
             }
 
             if (hasEligibleManualPlayer) {
-              // Industry standard: Pause room ball drawing and hold a 3.0s claim window
-              // so the manual player has the ball call interval to click BINGO for a fair Split Pot.
+              // Industry standard: Pause room ball drawing and hold a 4.2s claim window
+              // so the manual player has the full ball call interval to click BINGO for a fair Split Pot.
               room.isHoldingClaimWindow = true;
-              console.log(`⏱️ [Claim Window] Auto player won on ball ${currentNum}, but manual player also completed a line! Holding 3.0s claim window for room ${room.id}...`);
+              console.log(`⏱️ [Claim Window] Auto player won on ball ${currentNum}, but manual player also completed a line! Holding 4.2s claim window for room ${room.id}...`);
               setTimeout(async () => {
                 room.isHoldingClaimWindow = false;
                 if (room.mode === 'active' && !room.winResult) {
                   await this.processRoundVictory(room, winningCards);
                 }
-              }, 3000);
+              }, 4200);
             } else {
               await this.processRoundVictory(room, winningCards);
             }
@@ -2934,7 +2934,7 @@ class BingoGameEngine {
         clearInterval(interval);
         this.startMasterWinnerCelebrationTimer();
       }
-    }, 3000);
+    }, 4200);
 
     this.intervals.set('master_ball', interval);
   }
