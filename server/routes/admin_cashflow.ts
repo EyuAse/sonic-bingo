@@ -1,6 +1,7 @@
 import { Router, Response } from 'express';
 import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest } from '../middleware/auth.ts';
+import { realPlayerSql, nonTestUserSql } from '../utils/adminFilters.ts';
 
 export const adminCashflowRouter = Router();
 
@@ -84,18 +85,20 @@ adminCashflowRouter.get('/kpis', requireAdmin, async (req: AuthenticatedRequest,
 
     const { startIso, endIso, label } = resolveTimeBounds(period, from, to);
 
-    // 1. Direct Player Deposits (Completed)
+    // 1. Direct Player Deposits (Completed, excluding test accounts)
     const depositsRes = await query(`
       SELECT 
-        COALESCE(SUM(amount), 0) as total_amount,
+        COALESCE(SUM(wt.amount), 0) as total_amount,
         COUNT(*) as count,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%telebirr%' THEN amount ELSE 0 END), 0) as telebirr_amt,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%mpesa%' OR LOWER(payment_method) LIKE '%m-pesa%' THEN amount ELSE 0 END), 0) as mpesa_amt,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%cbe%' THEN amount ELSE 0 END), 0) as cbe_amt,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%agent%' THEN amount ELSE 0 END), 0) as agent_amt
-      FROM wallet_transactions
-      WHERE type = 'deposit' AND status = 'completed'
-        AND created_at >= $1 AND created_at <= $2
+        COALESCE(SUM(CASE WHEN LOWER(wt.payment_method) LIKE '%telebirr%' THEN wt.amount ELSE 0 END), 0) as telebirr_amt,
+        COALESCE(SUM(CASE WHEN LOWER(wt.payment_method) LIKE '%mpesa%' OR LOWER(wt.payment_method) LIKE '%m-pesa%' THEN wt.amount ELSE 0 END), 0) as mpesa_amt,
+        COALESCE(SUM(CASE WHEN LOWER(wt.payment_method) LIKE '%cbe%' THEN wt.amount ELSE 0 END), 0) as cbe_amt,
+        COALESCE(SUM(CASE WHEN LOWER(wt.payment_method) LIKE '%agent%' THEN wt.amount ELSE 0 END), 0) as agent_amt
+      FROM wallet_transactions wt
+      JOIN users u ON wt.user_id = u.id
+      WHERE wt.type = 'deposit' AND wt.status = 'completed'
+        AND ${nonTestUserSql('u')}
+        AND wt.created_at >= $1 AND wt.created_at <= $2
     `, [startIso, endIso]);
 
     // 2. Agent Float Recharges (Approved capital in bank)
@@ -113,19 +116,21 @@ adminCashflowRouter.get('/kpis', requireAdmin, async (req: AuthenticatedRequest,
         )
     `, [startIso, endIso]);
 
-    // 3. Settled Player Withdrawals (Approved)
+    // 3. Settled Player Withdrawals (Approved, excluding test accounts)
     const withdrawalsRes = await query(`
       SELECT 
-        COALESCE(SUM(amount), 0) as total_amount,
+        COALESCE(SUM(wr.amount), 0) as total_amount,
         COUNT(*) as count,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%telebirr%' THEN amount ELSE 0 END), 0) as telebirr_amt,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%mpesa%' OR LOWER(payment_method) LIKE '%m-pesa%' THEN amount ELSE 0 END), 0) as mpesa_amt,
-        COALESCE(SUM(CASE WHEN LOWER(payment_method) LIKE '%cbe%' THEN amount ELSE 0 END), 0) as cbe_amt
-      FROM withdrawal_requests
-      WHERE status = 'approved'
+        COALESCE(SUM(CASE WHEN LOWER(wr.payment_method) LIKE '%telebirr%' THEN wr.amount ELSE 0 END), 0) as telebirr_amt,
+        COALESCE(SUM(CASE WHEN LOWER(wr.payment_method) LIKE '%mpesa%' OR LOWER(wr.payment_method) LIKE '%m-pesa%' THEN wr.amount ELSE 0 END), 0) as mpesa_amt,
+        COALESCE(SUM(CASE WHEN LOWER(wr.payment_method) LIKE '%cbe%' THEN wr.amount ELSE 0 END), 0) as cbe_amt
+      FROM withdrawal_requests wr
+      JOIN users u ON wr.user_id = u.id
+      WHERE wr.status = 'approved'
+        AND ${nonTestUserSql('u')}
         AND (
-          (reviewed_at >= $1 AND reviewed_at <= $2)
-          OR (reviewed_at IS NULL AND created_at >= $1 AND created_at <= $2)
+          (wr.reviewed_at >= $1 AND wr.reviewed_at <= $2)
+          OR (wr.reviewed_at IS NULL AND wr.created_at >= $1 AND wr.created_at <= $2)
         )
     `, [startIso, endIso]);
 
@@ -142,46 +147,65 @@ adminCashflowRouter.get('/kpis', requireAdmin, async (req: AuthenticatedRequest,
         )
     `, [startIso, endIso]);
 
-    // 5. P2P Agent Player Cash-Outs (Completed)
+    // 5. P2P Agent Player Cash-Outs (Completed, excluding test accounts)
     const p2pCashoutsRes = await query(`
       SELECT 
-        COALESCE(SUM(amount), 0) as total_amount,
+        COALESCE(SUM(awr.amount), 0) as total_amount,
         COUNT(*) as count
-      FROM agent_withdrawal_requests
-      WHERE status = 'completed'
+      FROM agent_withdrawal_requests awr
+      JOIN users u ON awr.player_id = u.id
+      WHERE awr.status = 'completed'
+        AND ${nonTestUserSql('u')}
         AND (
-          (resolved_at >= $1 AND resolved_at <= $2)
-          OR (resolved_at IS NULL AND created_at >= $1 AND created_at <= $2)
+          (awr.resolved_at >= $1 AND awr.resolved_at <= $2)
+          OR (awr.resolved_at IS NULL AND awr.created_at >= $1 AND awr.created_at <= $2)
         )
     `, [startIso, endIso]);
 
-    // 6. Gaming Revenue & GGR (20% House Fee)
-    const gamingRes = await query(`
-      SELECT 
-        COALESCE(SUM(total_pot), 0) as total_pot_volume,
-        COALESCE(SUM(platform_fee), 0) as total_house_commission,
-        COALESCE(SUM(winner_payout), 0) as total_player_payouts,
-        COUNT(*) as rounds_count
-      FROM game_rounds
-      WHERE COALESCE(started_at, created_at) >= $1 AND COALESCE(started_at, created_at) <= $2
-    `, [startIso, endIso]);
-
-    // Total Cartelas Staked in period
+    // 6. Gaming Revenue & Real 20% House Commission (Real cash Bingo stakes only, excluding bonus losses)
     const ticketsRes = await query(`
       SELECT 
-        COALESCE(SUM(bet_amount), 0) as total_staked,
-        COUNT(*) as total_tickets
-      FROM game_tickets
-      WHERE created_at >= $1 AND created_at <= $2
+        COALESCE(SUM(gt.cash_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as total_staked,
+        COALESCE(SUM(gt.bonus_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as bonus_staked,
+        COUNT(*) as total_tickets,
+        COUNT(DISTINCT gt.round_id) as rounds_count,
+        COALESCE(SUM(
+          CASE WHEN gt.status NOT IN ('cancelled', 'refunded') AND COALESCE(gr.platform_fee, 0) > 0
+            THEN ROUND(gt.cash_amount * 0.20, 2)
+            ELSE 0
+          END
+        ), 0) as real_house_commission,
+        COALESCE(SUM(
+          CASE WHEN gt.status = 'won'
+            THEN ROUND(COALESCE(gr.winner_payout, 0) / GREATEST(jsonb_array_length(COALESCE(gr.winner_cartelas, '[]'::jsonb)), 1), 2)
+            ELSE 0
+          END
+        ), 0) as real_player_payouts
+      FROM game_tickets gt
+      JOIN users u ON gt.user_id = u.id
+      LEFT JOIN game_rounds gr ON gt.round_id = gr.id
+      WHERE gt.created_at >= $1 AND gt.created_at <= $2
+        AND ${realPlayerSql('u')}
     `, [startIso, endIso]);
 
-    // 7. Live Treasury Liabilities (Circulating balances)
+    const gamingRes = {
+      rows: [{
+        total_pot_volume: ticketsRes.rows[0]?.total_staked || '0',
+        total_house_commission: ticketsRes.rows[0]?.real_house_commission || '0',
+        total_player_payouts: ticketsRes.rows[0]?.real_player_payouts || '0',
+        rounds_count: ticketsRes.rows[0]?.rounds_count || '0'
+      }]
+    };
+
+    // 7. Live Treasury Liabilities (Circulating balances, excluding bots & test accounts)
     const walletLiabilitiesRes = await query(`
       SELECT 
-        COALESCE(SUM(balance), 0) as total_player_balance,
-        COALESCE(SUM(bonus), 0) as total_player_bonus,
+        COALESCE(SUM(w.balance), 0) as total_player_balance,
+        COALESCE(SUM(w.bonus), 0) as total_player_bonus,
         COUNT(*) as total_players
-      FROM wallets
+      FROM wallets w
+      JOIN users u ON w.user_id = u.id
+      WHERE ${realPlayerSql('u')}
     `);
 
     const agentLiabilitiesRes = await query(`
@@ -194,10 +218,12 @@ adminCashflowRouter.get('/kpis', requireAdmin, async (req: AuthenticatedRequest,
 
     const pendingEscrowRes = await query(`
       SELECT 
-        COALESCE(SUM(amount), 0) as pending_withdrawal_escrow,
+        COALESCE(SUM(wr.amount), 0) as pending_withdrawal_escrow,
         COUNT(*) as pending_count
-      FROM withdrawal_requests
-      WHERE status = 'pending'
+      FROM withdrawal_requests wr
+      JOIN users u ON wr.user_id = u.id
+      WHERE wr.status = 'pending'
+        AND ${nonTestUserSql('u')}
     `);
 
     // Inflows aggregation
@@ -354,11 +380,13 @@ adminCashflowRouter.get('/trend', requireAdmin, async (req: AuthenticatedRequest
       ),
       daily_deposits AS (
         SELECT 
-          DATE_TRUNC('day', created_at) as day_date,
-          COALESCE(SUM(amount), 0) as amount
-        FROM wallet_transactions
-        WHERE type = 'deposit' AND status = 'completed'
-          AND created_at >= $1 AND created_at <= $2
+          DATE_TRUNC('day', wt.created_at) as day_date,
+          COALESCE(SUM(wt.amount), 0) as amount
+        FROM wallet_transactions wt
+        JOIN users u ON wt.user_id = u.id
+        WHERE wt.type = 'deposit' AND wt.status = 'completed'
+          AND ${nonTestUserSql('u')}
+          AND wt.created_at >= $1 AND wt.created_at <= $2
         GROUP BY 1
       ),
       daily_recharges AS (
@@ -372,11 +400,13 @@ adminCashflowRouter.get('/trend', requireAdmin, async (req: AuthenticatedRequest
       ),
       daily_withdrawals AS (
         SELECT 
-          DATE_TRUNC('day', COALESCE(reviewed_at, created_at)) as day_date,
-          COALESCE(SUM(amount), 0) as amount
-        FROM withdrawal_requests
-        WHERE status = 'approved'
-          AND COALESCE(reviewed_at, created_at) >= $1 AND COALESCE(reviewed_at, created_at) <= $2
+          DATE_TRUNC('day', COALESCE(wr.reviewed_at, wr.created_at)) as day_date,
+          COALESCE(SUM(wr.amount), 0) as amount
+        FROM withdrawal_requests wr
+        JOIN users u ON wr.user_id = u.id
+        WHERE wr.status = 'approved'
+          AND ${nonTestUserSql('u')}
+          AND COALESCE(wr.reviewed_at, wr.created_at) >= $1 AND COALESCE(wr.reviewed_at, wr.created_at) <= $2
         GROUP BY 1
       ),
       daily_payouts AS (
@@ -390,11 +420,19 @@ adminCashflowRouter.get('/trend', requireAdmin, async (req: AuthenticatedRequest
       ),
       daily_ggr AS (
         SELECT 
-          DATE_TRUNC('day', COALESCE(started_at, created_at)) as day_date,
-          COALESCE(SUM(platform_fee), 0) as ggr,
-          COALESCE(SUM(total_pot), 0) as pot
-        FROM game_rounds
-        WHERE COALESCE(started_at, created_at) >= $1 AND COALESCE(started_at, created_at) <= $2
+          DATE_TRUNC('day', gt.created_at) as day_date,
+          COALESCE(SUM(
+            CASE WHEN gt.status NOT IN ('cancelled', 'refunded') AND COALESCE(gr.platform_fee, 0) > 0
+              THEN ROUND(gt.cash_amount * 0.20, 2)
+              ELSE 0
+            END
+          ), 0) as ggr,
+          COALESCE(SUM(gt.cash_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as pot
+        FROM game_tickets gt
+        JOIN users u ON gt.user_id = u.id
+        LEFT JOIN game_rounds gr ON gt.round_id = gr.id
+        WHERE gt.created_at >= $1 AND gt.created_at <= $2
+          AND ${realPlayerSql('u')}
         GROUP BY 1
       )
       SELECT 
@@ -665,66 +703,72 @@ adminCashflowRouter.get('/gaming-breakdown', requireAdmin, async (req: Authentic
 
     const { startIso, endIso } = resolveTimeBounds(period, from, to);
 
-    const roomRes = await query(`
-      SELECT 
-        COALESCE(gr.room_id, 'room-10') as room_id,
-        COUNT(DISTINCT gr.id) as rounds_count,
-        COALESCE(SUM(gr.total_pot), 0) as total_pot,
-        COALESCE(SUM(gr.platform_fee), 0) as house_commission,
-        COALESCE(SUM(gr.winner_payout), 0) as player_payouts,
-        COUNT(DISTINCT gr.id) FILTER (WHERE gr.phase = 'ended') as unique_winners
-      FROM game_rounds gr
-      WHERE COALESCE(gr.started_at, gr.created_at) >= $1 AND COALESCE(gr.started_at, gr.created_at) <= $2
-      GROUP BY gr.room_id
-      ORDER BY 
-        CASE 
-          WHEN gr.room_id = 'room-10' THEN 1
-          WHEN gr.room_id = 'room-20' THEN 2
-          WHEN gr.room_id = 'room-50' THEN 3
-          WHEN gr.room_id = 'room-100' THEN 4
-          ELSE 5
-        END
-    `, [startIso, endIso]);
-
     const ticketsByRoomRes = await query(`
       SELECT 
         COALESCE(gr.room_id, 'room-10') as room_id,
         COUNT(*) as tickets_count,
-        COALESCE(SUM(gt.bet_amount), 0) as total_staked
+        COUNT(DISTINCT gt.round_id) as rounds_count,
+        COALESCE(SUM(gt.cash_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as total_staked,
+        COALESCE(SUM(
+          CASE WHEN gt.status NOT IN ('cancelled', 'refunded') AND COALESCE(gr.platform_fee, 0) > 0
+            THEN ROUND(gt.cash_amount * 0.20, 2)
+            ELSE 0
+          END
+        ), 0) as real_house_commission,
+        COALESCE(SUM(
+          CASE WHEN gt.status = 'won'
+            THEN ROUND(COALESCE(gr.winner_payout, 0) / GREATEST(jsonb_array_length(COALESCE(gr.winner_cartelas, '[]'::jsonb)), 1), 2)
+            ELSE 0
+          END
+        ), 0) as real_player_payouts,
+        COUNT(DISTINCT gt.round_id) FILTER (WHERE gt.status = 'won') as unique_winners
       FROM game_tickets gt
+      JOIN users u ON gt.user_id = u.id
       JOIN game_rounds gr ON gt.round_id = gr.id
       WHERE gt.created_at >= $1 AND gt.created_at <= $2
+        AND ${realPlayerSql('u')}
       GROUP BY gr.room_id
     `, [startIso, endIso]);
 
-    const ticketMap = new Map<string, { count: number; staked: number }>();
+    const ticketMap = new Map<string, {
+      count: number;
+      rounds: number;
+      staked: number;
+      houseFee: number;
+      payouts: number;
+      uniqueWinners: number;
+    }>();
     ticketsByRoomRes.rows.forEach(r => {
       ticketMap.set(r.room_id, {
         count: parseInt(r.tickets_count || '0', 10),
-        staked: parseFloat(r.total_staked || '0')
+        rounds: parseInt(r.rounds_count || '0', 10),
+        staked: parseFloat(r.total_staked || '0'),
+        houseFee: parseFloat(r.real_house_commission || '0'),
+        payouts: parseFloat(r.real_player_payouts || '0'),
+        uniqueWinners: parseInt(r.unique_winners || '0', 10)
       });
     });
 
     const rooms = ['room-10', 'room-20', 'room-50', 'room-100'].map(roomId => {
-      const row = roomRes.rows.find(r => r.room_id === roomId);
-      const tInfo = ticketMap.get(roomId) || { count: 0, staked: 0 };
+      const tInfo = ticketMap.get(roomId) || { count: 0, rounds: 0, staked: 0, houseFee: 0, payouts: 0, uniqueWinners: 0 };
       const stakeVal = parseInt(roomId.replace('room-', ''), 10) || 10;
-      const totalPot = parseFloat(row?.total_pot || '0');
-      const houseFee = parseFloat(row?.house_commission || '0');
-      const derash = parseFloat(row?.player_payouts || '0');
+      const totalStaked = Number(tInfo.staked.toFixed(2));
+      const houseFee = Number(tInfo.houseFee.toFixed(2));
+      const derash = Number(tInfo.payouts.toFixed(2));
 
       return {
         roomId,
         name: `${stakeVal} ETB Room`,
         stake: stakeVal,
-        rounds: parseInt(row?.rounds_count || '0', 10),
+        rounds: tInfo.rounds,
         ticketsSold: tInfo.count,
-        totalStaked: tInfo.staked > 0 ? tInfo.staked : totalPot,
-        totalPot,
+        totalStaked,
+        totalPot: totalStaked,
         houseFeeGgr: houseFee,
         playerPayouts: derash,
-        uniqueWinners: parseInt(row?.unique_winners || '0', 10),
-        rtpPercent: totalPot > 0 ? parseFloat(((derash / totalPot) * 100).toFixed(1)) : 80.0
+        netProfit: Number((totalStaked - derash).toFixed(2)),
+        uniqueWinners: tInfo.uniqueWinners,
+        rtpPercent: totalStaked > 0 ? parseFloat(((derash / totalStaked) * 100).toFixed(1)) : 80.0
       };
     });
 

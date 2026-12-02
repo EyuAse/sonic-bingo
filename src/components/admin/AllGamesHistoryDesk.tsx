@@ -34,6 +34,7 @@ export const AllGamesHistoryDesk: React.FC = () => {
   const [gameFilter, setGameFilter] = useState<GameFilter>('all');
   const [period, setPeriod] = useState<PeriodType>('today');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [scope, setScope] = useState<'real' | 'all'>('real');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [page, setPage] = useState<number>(1);
   const [totalPages, setTotalPages] = useState<number>(1);
@@ -48,6 +49,7 @@ export const AllGamesHistoryDesk: React.FC = () => {
         game: gameFilter,
         period,
         status: statusFilter,
+        scope,
         search: searchQuery.trim() || undefined,
         page,
         limit: 25
@@ -62,7 +64,7 @@ export const AllGamesHistoryDesk: React.FC = () => {
     } finally {
       setIsLoading(false);
     }
-  }, [gameFilter, period, statusFilter, searchQuery, page, showToast]);
+  }, [gameFilter, period, statusFilter, scope, searchQuery, page, showToast]);
 
   useEffect(() => {
     loadHistory();
@@ -178,6 +180,19 @@ export const AllGamesHistoryDesk: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+            <select
+              className="enqu-panel-input"
+              style={{ width: 'auto', minWidth: '145px', padding: '6px 10px', fontSize: '12.5px' }}
+              value={scope}
+              onChange={e => {
+                setScope(e.target.value === 'all' ? 'all' : 'real');
+                setPage(1);
+              }}
+            >
+              <option value="real">Real Players Only</option>
+              <option value="all">Include Test/Bots</option>
+            </select>
+
             <select
               className="enqu-panel-input"
               style={{ width: 'auto', minWidth: '120px', padding: '6px 10px', fontSize: '12.5px' }}

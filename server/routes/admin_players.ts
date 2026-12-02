@@ -3,6 +3,7 @@ import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest, markUserSuspended, markUserActive } from '../middleware/auth.ts';
 import { TelegramBotService } from '../services/telegramBotService.ts';
 import { io } from '../io.ts';
+import { realPlayerSql } from '../utils/adminFilters.ts';
 
 export const adminPlayersRouter = Router();
 
@@ -38,18 +39,17 @@ adminPlayersRouter.get('/stats', requireAdmin, async (_req: AuthenticatedRequest
           SELECT SUM(w.balance) 
           FROM wallets w 
           JOIN users u2 ON w.user_id = u2.id 
-          WHERE u2.role = 'player' AND (u2.is_bot IS NULL OR u2.is_bot = false)
+          WHERE u2.role = 'player' AND ${realPlayerSql('u2')}
         ), 0) as total_wallet_balance,
         COALESCE((
           SELECT SUM(w.bonus) 
           FROM wallets w 
           JOIN users u2 ON w.user_id = u2.id 
-          WHERE u2.role = 'player' AND (u2.is_bot IS NULL OR u2.is_bot = false)
+          WHERE u2.role = 'player' AND ${realPlayerSql('u2')}
         ), 0) as total_bonus_balance
       FROM users
       WHERE role = 'player' 
-        AND (is_bot IS NULL OR is_bot = false) 
-        AND full_name NOT LIKE 'Synthetic%'
+        AND ${realPlayerSql('users')}
     `);
 
     const r = statsRes.rows[0] || {};
@@ -164,6 +164,7 @@ adminPlayersRouter.get('/', requireAdmin, async (req: AuthenticatedRequest, res:
         u.phone as phone,
         u.telegram_username,
         u.telegram_id,
+        COALESCE(u.is_test_account, FALSE) as is_test_account,
         COALESCE(u.status, 'active') as status,
         COALESCE(w.balance, 0.00) as wallet,
         COALESCE(w.bonus, 0.00) as bonus,
@@ -204,6 +205,7 @@ adminPlayersRouter.get('/', requireAdmin, async (req: AuthenticatedRequest, res:
         name: p.name,
         phone: p.phone,
         telegramUsername: p.telegram_username,
+        isTestAccount: Boolean(p.is_test_account),
         status: statusNormalized,
         wallet: parseFloat(p.wallet || '0'),
         bonus: parseFloat(p.bonus || '0'),
@@ -247,6 +249,7 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
         u.phone as phone,
         u.telegram_username,
         u.telegram_id,
+        COALESCE(u.is_test_account, FALSE) as is_test_account,
         COALESCE(u.status, 'active') as status,
         COALESCE(w.balance, 0.00) as wallet,
         COALESCE(w.bonus, 0.00) as bonus,
@@ -992,6 +995,36 @@ adminPlayersRouter.get('/export-csv', requireAdmin, async (req: AuthenticatedReq
   } catch (error: any) {
     console.error('❌ [Admin Export CSV Error]:', error);
     return res.status(500).json({ success: false, error: 'Failed to export players CSV' });
+  }
+});
+
+/**
+ * POST /api/admin/players/:id/toggle-test
+ * Mark or unmark a user as a developer/QA test account (excluded from all financial KPIs).
+ */
+adminPlayersRouter.post('/:id/toggle-test', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { id } = req.params;
+    const result = await query(
+      `UPDATE users
+       SET is_test_account = NOT COALESCE(is_test_account, FALSE)
+       WHERE id = $1
+       RETURNING id, full_name, is_test_account`,
+      [id]
+    );
+    if (result.rowCount === 0) {
+      return res.status(404).json({ success: false, error: 'Player not found' });
+    }
+    const updated = result.rows[0];
+    return res.json({
+      success: true,
+      id: updated.id,
+      fullName: updated.full_name,
+      isTestAccount: Boolean(updated.is_test_account)
+    });
+  } catch (error: any) {
+    console.error('❌ [Admin Toggle Test Account Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to toggle test account flag' });
   }
 });
 

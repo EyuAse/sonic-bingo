@@ -1453,7 +1453,7 @@ export const CashflowDesk: React.FC = () => {
         {activeTab === 'gaming' && (
           <div className="enqu-cf-table-card">
             <h3 style={{ margin: '0 0 16px 0', fontSize: '17px', fontWeight: 800 }}>
-              🎮 Gaming Turnover, Platform House Fee (20% GGR), and Player Prize Pool
+              🎮 Real-Player Gaming Turnover, House Commission (20% of Real Stakes), and Real Payouts
             </h3>
 
             <div className="enqu-table-wrapper">
@@ -1464,9 +1464,9 @@ export const CashflowDesk: React.FC = () => {
                     <th>Stake / Card</th>
                     <th>Rounds Played</th>
                     <th>Cartelas Sold</th>
-                    <th>Gross Turnover</th>
-                    <th>Platform Fee (20% GGR)</th>
-                    <th>Player Payout (80% Derash)</th>
+                    <th>Real Stakes</th>
+                    <th>Real Commission (20%)</th>
+                    <th>Real Payouts</th>
                     <th>RTP Ratio</th>
                   </tr>
                 </thead>

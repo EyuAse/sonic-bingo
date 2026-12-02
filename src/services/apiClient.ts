@@ -1032,6 +1032,8 @@ export const apiClient = {
           totalHouseRevenue: number;
           todayHouseRevenue: number;
           todayNetCashProfit: number;
+          netPlatformCashProfit?: number;
+          realCashGamingProfit?: number;
           defaultCommissionRate: number;
           totalAgents?: number;
           totalAgentBalance?: number;
@@ -2045,6 +2047,7 @@ export const apiClient = {
       search?: string;
       page?: number;
       limit?: number;
+      scope?: 'real' | 'all';
     }) {
       const q = new URLSearchParams();
       if (params?.game) q.set('game', params.game);
@@ -2053,6 +2056,7 @@ export const apiClient = {
       if (params?.search) q.set('search', params.search);
       if (params?.page) q.set('page', String(params.page));
       if (params?.limit) q.set('limit', String(params.limit));
+      if (params?.scope) q.set('scope', params.scope);
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/bingo/all-games?${q.toString()}`, {
         headers: { ...adminHeaders }

@@ -36,6 +36,8 @@ export interface PlayerTicket {
   betAmount: number;
   socketId: string;
   isBonus?: boolean;
+  cashAmount?: number;
+  bonusAmount?: number;
   isAutoPlay?: boolean;
 }
 
@@ -1031,7 +1033,7 @@ class BingoGameEngine {
           [userId, totalCost, newReal + newBonus, refCode, `Purchased ${drawnIds.length} cartelas in ${room.name}`]
         );
 
-        return { newReal, newBonus };
+        return { newReal, newBonus, deductFromReal, deductFromBonus };
       });
 
       // Balance broadcast to user
@@ -1066,16 +1068,24 @@ class BingoGameEngine {
       // Persist player mode preference immediately so round transitions and reconnects never overwrite it
       this.playerModes.set(userId, resolvedAutoPlay);
 
-      const playerTickets: PlayerTicket[] = drawnIds.map(id => ({
-        userId,
-        userName,
-        cartelaId: id,
-        cardMatrix: generateCardFromId(id, room.cardShuffleSeed),
-        betAmount: stakePerCard,
-        socketId,
-        isBonus: !this.isDepositedUser(userId),
-        isAutoPlay: resolvedAutoPlay
-      }));
+      let remainingCash = result.deductFromReal;
+      const playerTickets: PlayerTicket[] = drawnIds.map(id => {
+        const cardCash = Math.min(remainingCash, stakePerCard);
+        remainingCash = Number((remainingCash - cardCash).toFixed(2));
+        const cardBonus = Number((stakePerCard - cardCash).toFixed(2));
+        return {
+          userId,
+          userName,
+          cartelaId: id,
+          cardMatrix: generateCardFromId(id, room.cardShuffleSeed),
+          betAmount: stakePerCard,
+          socketId,
+          isBonus: !this.isDepositedUser(userId),
+          cashAmount: cardCash,
+          bonusAmount: cardBonus,
+          isAutoPlay: resolvedAutoPlay
+        };
+      });
 
       // Immediately active in current lobby (purchases strictly restricted to lobby phase)
       room.tickets.set(userId, playerTickets);
@@ -1746,10 +1756,13 @@ class BingoGameEngine {
 
             for (const [userId, tList] of room.tickets.entries()) {
               for (const t of tList) {
+                const cashAmt = typeof t.cashAmount === 'number' ? t.cashAmount : t.betAmount;
+                const bonusAmt = typeof t.bonusAmount === 'number' ? t.bonusAmount : 0;
+                const isBonusOnly = bonusAmt > 0 && cashAmt <= 0;
                 await query(
-                  `INSERT INTO game_tickets (round_id, user_id, cartela_id, card_matrix, bet_amount, status)
-                   VALUES ($1, $2, $3, $4, $5, 'active')`,
-                  [room.currentRoundId, userId, t.cartelaId, JSON.stringify(t.cardMatrix), t.betAmount]
+                  `INSERT INTO game_tickets (round_id, user_id, cartela_id, card_matrix, bet_amount, cash_amount, bonus_amount, is_bonus, status)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active')`,
+                  [room.currentRoundId, userId, t.cartelaId, JSON.stringify(t.cardMatrix), t.betAmount, cashAmt, bonusAmt, isBonusOnly]
                 );
               }
             }

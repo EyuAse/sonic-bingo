@@ -497,7 +497,44 @@ if (process.env.NODE_ENV !== 'test') {
       CREATE INDEX IF NOT EXISTS idx_vouchers_user ON agent_cashout_vouchers(user_id);
       CREATE INDEX IF NOT EXISTS idx_vouchers_status ON agent_cashout_vouchers(status);
       ALTER TABLE agent_profiles ADD COLUMN IF NOT EXISTS cashout_commission_rate NUMERIC(5, 2) DEFAULT 1.50;
-    `).catch(err => console.warn('⚠️ [DB Schema] Agent vouchers auto-migration deferred:', err.message || err));
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS is_test_account BOOLEAN NOT NULL DEFAULT FALSE;
+      UPDATE users
+      SET is_test_account = TRUE
+      WHERE is_test_account = FALSE
+        AND (
+          id::text LIKE '0654c6a1%'
+          OR phone = '0947017777'
+          OR LOWER(COALESCE(telegram_username, '')) = 'troy019'
+          OR UPPER(COALESCE(full_name, '')) = 'NATAN'
+        );
+      ALTER TABLE game_tickets ADD COLUMN IF NOT EXISTS cash_amount NUMERIC(12, 2) NOT NULL DEFAULT 0;
+      ALTER TABLE game_tickets ADD COLUMN IF NOT EXISTS bonus_amount NUMERIC(12, 2) NOT NULL DEFAULT 0;
+      ALTER TABLE game_tickets ADD COLUMN IF NOT EXISTS is_bonus BOOLEAN NOT NULL DEFAULT FALSE;
+      UPDATE game_tickets gt
+      SET
+        is_bonus = NOT EXISTS (
+          SELECT 1 FROM deposit_requests dr WHERE dr.user_id = gt.user_id AND dr.status = 'approved' AND dr.created_at <= gt.created_at
+          UNION ALL
+          SELECT 1 FROM agent_deposit_requests adr WHERE adr.player_id = gt.user_id AND adr.status = 'approved' AND adr.created_at <= gt.created_at
+        ),
+        cash_amount = CASE
+          WHEN NOT EXISTS (
+            SELECT 1 FROM deposit_requests dr WHERE dr.user_id = gt.user_id AND dr.status = 'approved' AND dr.created_at <= gt.created_at
+            UNION ALL
+            SELECT 1 FROM agent_deposit_requests adr WHERE adr.player_id = gt.user_id AND adr.status = 'approved' AND adr.created_at <= gt.created_at
+          ) THEN 0
+          ELSE gt.bet_amount
+        END,
+        bonus_amount = CASE
+          WHEN NOT EXISTS (
+            SELECT 1 FROM deposit_requests dr WHERE dr.user_id = gt.user_id AND dr.status = 'approved' AND dr.created_at <= gt.created_at
+            UNION ALL
+            SELECT 1 FROM agent_deposit_requests adr WHERE adr.player_id = gt.user_id AND adr.status = 'approved' AND adr.created_at <= gt.created_at
+          ) THEN gt.bet_amount
+          ELSE 0
+        END
+      WHERE gt.cash_amount = 0 AND gt.bonus_amount = 0 AND gt.bet_amount > 0;
+    `).catch(err => console.warn('⚠️ [DB Schema] Agent vouchers / test_account auto-migration deferred:', err.message || err));
     telegramBotService.healBroadcastSequence().catch(err => {
       console.warn('⚠️ [TelegramBotService] Sequence auto-sync deferred:', err.message || err);
     });

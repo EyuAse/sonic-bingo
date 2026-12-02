@@ -218,28 +218,28 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
           {/* 4 Executive Bingo KPIs */}
           <div className="grid g4">
             <div className="card d">
-              <div className="lab">House Revenue (Platform Fee)</div>
+              <div className="lab">True Bingo Cash Profit</div>
               <div className="val" style={{ color: isProfit ? '#4ade80' : '#f87171' }}>
-                {isProfit ? '+' : ''}ETB {fmtETB(netProfit)}
+                {isProfit ? '+' : '-'}ETB {fmtETB(Math.abs(netProfit))}
               </div>
               <div className="tr">
-                <span className="up">20% house commission</span>
+                <span className="up">Real 20% Fee: ETB {fmtETB(kpis?.totalPlatformFee || 0)}</span> · Bonus Excluded: ETB {fmtETB(kpis?.bonusStaked || 0)}
               </div>
             </div>
 
             <div className="card">
-              <div className="lab">Total Pot Volume</div>
+              <div className="lab">Real Cash Stakes</div>
               <div className="val">ETB {fmtETB(kpis?.totalTurnover || 0)}</div>
               <div className="tr">
-                {fmtInt(kpis?.ticketsCount || 0)} cartelas · {fmtInt(kpis?.uniquePlayersCount || 0)} players
+                {fmtInt(kpis?.ticketsCount || 0)} cartelas · {fmtInt(kpis?.uniquePlayersCount || 0)} players · Bonus: ETB {fmtETB(kpis?.bonusStaked || 0)} · Display Pot: ETB {fmtETB(kpis?.displayPotVolume || 0)}
               </div>
             </div>
 
             <div className="card">
-              <div className="lab">Winner Payouts</div>
+              <div className="lab">Real Winner Payouts</div>
               <div className="val">ETB {fmtETB(kpis?.totalPayouts || 0)}</div>
               <div className="tr">
-                {fmtInt(kpis?.wonTicketsCount || 0)} winning cartelas
+                {fmtInt(kpis?.wonTicketsCount || 0)} real wins · {fmtInt(kpis?.botWonRounds || 0)} bot-won rounds
               </div>
             </div>
 
@@ -321,16 +321,18 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
                     <th>Phase</th>
                     <th>Balls</th>
                     <th>Tickets</th>
-                    <th>Total Pot</th>
-                    <th>House Fee</th>
-                    <th>Winner Payout</th>
+                    <th>Real Stake</th>
+                    <th>Real Fee (20%)</th>
+                    <th>Real Payout</th>
+                    <th>Display Pot</th>
+                    <th>Winner</th>
                     <th>Time</th>
                   </tr>
                 </thead>
                 <tbody>
                   {recentRounds.length === 0 ? (
                     <tr>
-                      <td colSpan={9} style={{ textAlign: 'center', padding: '20px', color: 'var(--mute)' }}>
+                      <td colSpan={10} style={{ textAlign: 'center', padding: '20px', color: 'var(--mute)' }}>
                         No Bingo rounds recorded yet.
                       </td>
                     </tr>
@@ -342,9 +344,15 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
                         <td><span className="pillbox" style={{ fontSize: '11px' }}>{r.phase}</span></td>
                         <td>{r.ballsCalled}</td>
                         <td>{fmtInt(r.ticketsCount)} ({r.uniquePlayers}p)</td>
-                        <td>ETB {fmtETB(r.totalPot)}</td>
-                        <td>ETB {fmtETB(r.platformFee)}</td>
-                        <td><b>ETB {fmtETB(r.winnerPayout)}</b></td>
+                        <td><b>ETB {fmtETB(r.realStaked ?? 0)}</b></td>
+                        <td style={{ color: '#047857', fontWeight: 700 }}>ETB {fmtETB(r.realHouseCommission ?? 0)}</td>
+                        <td><b>ETB {fmtETB(r.realPayout ?? 0)}</b></td>
+                        <td style={{ fontSize: '12px', color: 'var(--mute)' }}>ETB {fmtETB(r.totalPot)}</td>
+                        <td>
+                          <span className="pillbox" style={{ fontSize: '11px' }}>
+                            {r.winnerType === 'bot' ? '🤖 Bot' : r.winnerType === 'real' ? '👤 Real' : '⏳'}
+                          </span>
+                        </td>
                         <td style={{ fontSize: '12px', color: 'var(--mute)' }}>{fmtTime(r.settledAt)}</td>
                       </tr>
                     ))

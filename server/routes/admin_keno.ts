@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest } from '../middleware/auth.ts';
 import { kenoEngine } from '../game/KenoGameEngine.ts';
+import { realPlayerSql } from '../utils/adminFilters.ts';
 
 export const adminKenoRouter = Router();
 
@@ -52,19 +53,23 @@ adminKenoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest,
     const [ticketStatsRes, roundsCountRes, recentRoundsRes] = await Promise.all([
       query(
         `SELECT
-           COUNT(DISTINCT user_id) as unique_players,
+           COUNT(DISTINCT kt.user_id) as unique_players,
            COUNT(*) as tickets_count,
-           COUNT(*) FILTER (WHERE status = 'won') as won_count,
-           COUNT(*) FILTER (WHERE status = 'lost') as lost_count,
-           COUNT(*) FILTER (WHERE status = 'active') as active_count,
-           COUNT(*) FILTER (WHERE is_bonus = FALSE) as cash_tickets,
-           COUNT(*) FILTER (WHERE is_bonus = TRUE) as bonus_tickets,
-           COALESCE(SUM(bet_amount), 0) as total_turnover,
-           COALESCE(SUM(bet_amount) FILTER (WHERE is_bonus = FALSE), 0) as cash_turnover,
-           COALESCE(SUM(bet_amount) FILTER (WHERE is_bonus = TRUE), 0) as bonus_turnover,
-           COALESCE(SUM(payout_amount), 0) as total_payouts
-         FROM keno_tickets
-         WHERE created_at >= $1 AND created_at <= $2`,
+           COUNT(*) FILTER (WHERE kt.status = 'won') as won_count,
+           COUNT(*) FILTER (WHERE kt.status = 'lost') as lost_count,
+           COUNT(*) FILTER (WHERE kt.status = 'active') as active_count,
+           COUNT(*) FILTER (WHERE kt.is_bonus = FALSE) as cash_tickets,
+           COUNT(*) FILTER (WHERE kt.is_bonus = TRUE) as bonus_tickets,
+           COALESCE(SUM(kt.bet_amount), 0) as total_turnover,
+           COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = FALSE), 0) as cash_turnover,
+           COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = TRUE), 0) as bonus_turnover,
+           COALESCE(SUM(kt.payout_amount), 0) as total_payouts,
+           COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.is_bonus = FALSE), 0) as cash_payouts,
+           COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.is_bonus = TRUE), 0) as bonus_payouts
+         FROM keno_tickets kt
+         JOIN users u ON kt.user_id = u.id
+         WHERE kt.created_at >= $1 AND kt.created_at <= $2
+           AND ${realPlayerSql('u')}`,
         [startIso, endIso]
       ),
       query(
@@ -101,9 +106,11 @@ adminKenoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest,
     const cashTurnover = parseFloat(tRow.cash_turnover || '0');
     const bonusTurnover = parseFloat(tRow.bonus_turnover || '0');
     const totalPayouts = parseFloat(tRow.total_payouts || '0');
-    const netProfitLoss = Number((totalTurnover - totalPayouts).toFixed(2));
-    const actualRtpPercent = totalTurnover > 0 ? Number(((totalPayouts / totalTurnover) * 100).toFixed(1)) : 0;
-    const holdPercent = totalTurnover > 0 ? Number(((netProfitLoss / totalTurnover) * 100).toFixed(1)) : 0;
+    const cashPayouts = parseFloat(tRow.cash_payouts || '0');
+    const bonusPayouts = parseFloat(tRow.bonus_payouts || '0');
+    const netProfitLoss = Number((cashTurnover - cashPayouts).toFixed(2));
+    const actualRtpPercent = cashTurnover > 0 ? Number(((cashPayouts / cashTurnover) * 100).toFixed(1)) : 0;
+    const holdPercent = cashTurnover > 0 ? Number(((netProfitLoss / cashTurnover) * 100).toFixed(1)) : 0;
 
     const recentRounds = recentRoundsRes.rows.map(r => {
       const wagered = parseFloat(r.total_wagered || '0');
@@ -136,6 +143,8 @@ adminKenoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest,
         bonusTicketsCount: parseInt(tRow.bonus_tickets || '0', 10),
         cashTurnover,
         bonusTurnover,
+        cashPayouts,
+        bonusPayouts,
         totalTurnover,
         totalPayouts,
         netProfitLoss,

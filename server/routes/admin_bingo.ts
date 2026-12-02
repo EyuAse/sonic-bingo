@@ -2,6 +2,7 @@ import { Router, Response } from 'express';
 import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest } from '../middleware/auth.ts';
 import { gameEngine } from '../game/BingoGameEngine.ts';
+import { realPlayerSql } from '../utils/adminFilters.ts';
 
 export const adminBingoRouter = Router();
 
@@ -49,26 +50,52 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
     const period = typeof req.query.period === 'string' ? req.query.period : 'today';
     const { startIso, endIso, label } = resolvePeriodBounds(period);
 
-    const [ticketStatsRes, roundStatsRes, recentRoundsRes] = await Promise.all([
+    const [ticketStatsRes, realWinRes, roundStatsRes, recentRoundsRes] = await Promise.all([
       query(
         `SELECT
-           COUNT(DISTINCT user_id) as unique_players,
+           COUNT(DISTINCT gt.user_id) as unique_players,
            COUNT(*) as tickets_count,
-           COUNT(*) FILTER (WHERE status = 'won') as won_count,
-           COUNT(*) FILTER (WHERE status = 'lost') as lost_count,
-           COUNT(*) FILTER (WHERE status = 'active') as active_count,
-           COALESCE(SUM(bet_amount), 0) as total_turnover
-         FROM game_tickets
-         WHERE created_at >= $1 AND created_at <= $2`,
+           COUNT(*) FILTER (WHERE gt.status = 'won') as won_count,
+           COUNT(*) FILTER (WHERE gt.status = 'lost') as lost_count,
+           COUNT(*) FILTER (WHERE gt.status = 'active') as active_count,
+           COALESCE(SUM(gt.cash_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as real_turnover,
+           COALESCE(SUM(gt.bonus_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as bonus_turnover,
+           COALESCE(SUM(
+             CASE WHEN gt.status NOT IN ('cancelled', 'refunded') AND COALESCE(gr.platform_fee, 0) > 0
+               THEN ROUND(gt.cash_amount * 0.20, 2)
+               ELSE 0
+             END
+           ), 0) as real_platform_fee,
+           COALESCE(SUM(
+             CASE WHEN gt.status NOT IN ('cancelled', 'refunded') AND COALESCE(gr.jackpot_fee, 0) > 0
+               THEN ROUND(gt.cash_amount * 0.024, 2)
+               ELSE 0
+             END
+           ), 0) as real_jackpot_fee
+         FROM game_tickets gt
+         JOIN users u ON gt.user_id = u.id
+         LEFT JOIN game_rounds gr ON gt.round_id = gr.id
+         WHERE gt.created_at >= $1 AND gt.created_at <= $2
+           AND ${realPlayerSql('u')}`,
+        [startIso, endIso]
+      ),
+      query(
+        `SELECT
+           COALESCE(SUM(wt.amount), 0) as real_payouts
+         FROM wallet_transactions wt
+         JOIN users u ON wt.user_id = u.id
+         WHERE wt.created_at >= $1 AND wt.created_at <= $2
+           AND ${realPlayerSql('u')}
+           AND wt.type = 'win'
+           AND (wt.reference_code LIKE 'WIN-ARENA-%' OR (wt.description ILIKE '%Bingo%' AND wt.description NOT ILIKE '%Keno%'))`,
         [startIso, endIso]
       ),
       query(
         `SELECT
            COUNT(*) as total_rounds,
            COUNT(*) FILTER (WHERE phase IN ('winner', 'ended')) as completed_rounds,
-           COALESCE(SUM(total_pot), 0) as total_pot,
-           COALESCE(SUM(winner_payout), 0) as total_payouts,
-           COALESCE(SUM(platform_fee), 0) as total_platform_fee
+           COUNT(*) FILTER (WHERE phase IN ('winner', 'ended') AND jsonb_array_length(COALESCE(winner_user_ids, '[]'::jsonb)) = 0) as bot_won_rounds,
+           COALESCE(SUM(total_pot), 0) as display_pot_volume
          FROM game_rounds
          WHERE created_at >= $1 AND created_at <= $2`,
         [startIso, endIso]
@@ -83,10 +110,19 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
            gr.platform_fee,
            gr.winner_payout,
            gr.winner_names,
+           gr.winner_user_ids,
+           gr.winner_cartelas,
            jsonb_array_length(COALESCE(gr.drawn_numbers, '[]'::jsonb)) as balls_called,
            COALESCE(gr.ended_at, gr.started_at, gr.created_at) as settled_at,
-           (SELECT COUNT(*) FROM game_tickets gt WHERE gt.round_id = gr.id) as tickets_count,
-           (SELECT COUNT(DISTINCT gt.user_id) FROM game_tickets gt WHERE gt.round_id = gr.id) as unique_players
+           (SELECT COUNT(*) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as tickets_count,
+           (SELECT COUNT(DISTINCT gt.user_id) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as unique_players,
+           (SELECT COALESCE(SUM(gt.bet_amount), 0) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}) as real_staked,
+           (SELECT COALESCE(SUM(
+             CASE WHEN gt.status = 'won'
+               THEN ROUND(COALESCE(gr.winner_payout, 0) / GREATEST(jsonb_array_length(COALESCE(gr.winner_cartelas, '[]'::jsonb)), 1), 2)
+               ELSE 0
+             END
+           ), 0) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as real_payout
          FROM game_rounds gr
          ORDER BY gr.created_at DESC
          LIMIT 10`
@@ -94,12 +130,17 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
     ]);
 
     const t = ticketStatsRes.rows[0] || {};
+    const w = realWinRes.rows[0] || {};
     const r = roundStatsRes.rows[0] || {};
 
-    const totalTurnover = Number(parseFloat(r.total_pot || t.total_turnover || '0').toFixed(2));
-    const totalPayouts = Number(parseFloat(r.total_payouts || '0').toFixed(2));
-    const totalPlatformFee = Number(parseFloat(r.total_platform_fee || '0').toFixed(2));
-    const netProfitLoss = totalPlatformFee;
+    const totalTurnover = Number(parseFloat(t.real_turnover || '0').toFixed(2));
+    const bonusStaked = Number(parseFloat(t.bonus_turnover || '0').toFixed(2));
+    const totalPayouts = Number(parseFloat(w.real_payouts || '0').toFixed(2));
+    const totalPlatformFee = Number(parseFloat(t.real_platform_fee || '0').toFixed(2));
+    const realJackpotFee = Number(parseFloat(t.real_jackpot_fee || '0').toFixed(2));
+    const netProfitLoss = Number((totalTurnover - totalPayouts).toFixed(2));
+    const displayPotVolume = Number(parseFloat(r.display_pot_volume || '0').toFixed(2));
+    const botPotVolume = Number(Math.max(0, displayPotVolume - totalTurnover).toFixed(2));
 
     const roomsSnapshot = ['room-10', 'room-20', 'room-50', 'room-100'].map(roomId => {
       const room = gameEngine.getRoom(roomId);
@@ -133,24 +174,41 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
         lostTicketsCount: parseInt(t.lost_count || '0', 10),
         activeTicketsCount: parseInt(t.active_count || '0', 10),
         totalTurnover,
+        bonusStaked,
         totalPayouts,
         totalPlatformFee,
-        netProfitLoss
+        realJackpotFee,
+        netProfitLoss,
+        displayPotVolume,
+        botPotVolume,
+        botWonRounds: parseInt(r.bot_won_rounds || '0', 10)
       },
-      recentRounds: recentRoundsRes.rows.map(row => ({
-        id: row.id,
-        roomId: row.room_id,
-        roundNumber: parseInt(row.round_number || '0', 10),
-        phase: row.phase,
-        ballsCalled: parseInt(row.balls_called || '0', 10),
-        ticketsCount: parseInt(row.tickets_count || '0', 10),
-        uniquePlayers: parseInt(row.unique_players || '0', 10),
-        totalPot: parseFloat(row.total_pot || '0'),
-        platformFee: parseFloat(row.platform_fee || '0'),
-        winnerPayout: parseFloat(row.winner_payout || '0'),
-        winnerNames: Array.isArray(row.winner_names) ? row.winner_names : [],
-        settledAt: row.settled_at
-      }))
+      recentRounds: recentRoundsRes.rows.map(row => {
+        const realStaked = Number(parseFloat(row.real_staked || '0').toFixed(2));
+        const realHouseCommission = parseFloat(row.platform_fee || '0') > 0
+          ? Number((realStaked * 0.20).toFixed(2))
+          : 0;
+        const realPayout = Number(parseFloat(row.real_payout || '0').toFixed(2));
+        const hasRealWinner = Array.isArray(row.winner_user_ids) && row.winner_user_ids.length > 0;
+        return {
+          id: row.id,
+          roomId: row.room_id,
+          roundNumber: parseInt(row.round_number || '0', 10),
+          phase: row.phase,
+          ballsCalled: parseInt(row.balls_called || '0', 10),
+          ticketsCount: parseInt(row.tickets_count || '0', 10),
+          uniquePlayers: parseInt(row.unique_players || '0', 10),
+          totalPot: parseFloat(row.total_pot || '0'),
+          platformFee: parseFloat(row.platform_fee || '0'),
+          winnerPayout: parseFloat(row.winner_payout || '0'),
+          realStaked,
+          realHouseCommission,
+          realPayout,
+          winnerType: row.phase === 'ended' ? (hasRealWinner ? 'real' : 'bot') : 'pending',
+          winnerNames: Array.isArray(row.winner_names) ? row.winner_names : [],
+          settledAt: row.settled_at
+        };
+      })
     });
   } catch (err: any) {
     console.error('❌ [Admin Bingo Overview Error]:', err);
@@ -197,9 +255,17 @@ adminBingoRouter.get('/rounds', requireAdmin, async (req: AuthenticatedRequest, 
            gr.platform_fee,
            gr.winner_payout,
            gr.winner_names,
+           gr.winner_user_ids,
            COALESCE(gr.ended_at, gr.started_at, gr.created_at) as settled_at,
-           (SELECT COUNT(*) FROM game_tickets gt WHERE gt.round_id = gr.id) as tickets_count,
-           (SELECT COUNT(DISTINCT gt.user_id) FROM game_tickets gt WHERE gt.round_id = gr.id) as unique_players
+           (SELECT COUNT(*) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as tickets_count,
+           (SELECT COUNT(DISTINCT gt.user_id) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as unique_players,
+           (SELECT COALESCE(SUM(gt.bet_amount), 0) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}) as real_staked,
+           (SELECT COALESCE(SUM(
+             CASE WHEN gt.status = 'won'
+               THEN ROUND(COALESCE(gr.winner_payout, 0) / GREATEST(jsonb_array_length(COALESCE(gr.winner_cartelas, '[]'::jsonb)), 1), 2)
+               ELSE 0
+             END
+           ), 0) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as real_payout
          FROM game_rounds gr
          ${whereSql}
          ORDER BY gr.created_at DESC
@@ -211,20 +277,32 @@ adminBingoRouter.get('/rounds', requireAdmin, async (req: AuthenticatedRequest, 
     const totalCount = parseInt(countRes.rows[0]?.total || '0', 10);
     return res.json({
       success: true,
-      rounds: rowsRes.rows.map(row => ({
-        id: row.id,
-        roomId: row.room_id,
-        roundNumber: parseInt(row.round_number || '0', 10),
-        phase: row.phase,
-        drawnNumbers: Array.isArray(row.drawn_numbers) ? row.drawn_numbers : [],
-        ticketsCount: parseInt(row.tickets_count || '0', 10),
-        uniquePlayers: parseInt(row.unique_players || '0', 10),
-        totalPot: parseFloat(row.total_pot || '0'),
-        platformFee: parseFloat(row.platform_fee || '0'),
-        winnerPayout: parseFloat(row.winner_payout || '0'),
-        winnerNames: Array.isArray(row.winner_names) ? row.winner_names : [],
-        settledAt: row.settled_at
-      })),
+      rounds: rowsRes.rows.map(row => {
+        const realStaked = Number(parseFloat(row.real_staked || '0').toFixed(2));
+        const realHouseCommission = parseFloat(row.platform_fee || '0') > 0
+          ? Number((realStaked * 0.20).toFixed(2))
+          : 0;
+        const realPayout = Number(parseFloat(row.real_payout || '0').toFixed(2));
+        const hasRealWinner = Array.isArray(row.winner_user_ids) && row.winner_user_ids.length > 0;
+        return {
+          id: row.id,
+          roomId: row.room_id,
+          roundNumber: parseInt(row.round_number || '0', 10),
+          phase: row.phase,
+          drawnNumbers: Array.isArray(row.drawn_numbers) ? row.drawn_numbers : [],
+          ticketsCount: parseInt(row.tickets_count || '0', 10),
+          uniquePlayers: parseInt(row.unique_players || '0', 10),
+          totalPot: parseFloat(row.total_pot || '0'),
+          platformFee: parseFloat(row.platform_fee || '0'),
+          winnerPayout: parseFloat(row.winner_payout || '0'),
+          realStaked,
+          realHouseCommission,
+          realPayout,
+          winnerType: row.phase === 'ended' ? (hasRealWinner ? 'real' : 'bot') : 'pending',
+          winnerNames: Array.isArray(row.winner_names) ? row.winner_names : [],
+          settledAt: row.settled_at
+        };
+      }),
       totalCount,
       page,
       totalPages: Math.ceil(totalCount / limit) || 1
@@ -340,6 +418,7 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
     const gameFilter = typeof req.query.game === 'string' ? req.query.game : 'all';
     const period = typeof req.query.period === 'string' ? req.query.period : 'today';
     const status = typeof req.query.status === 'string' ? req.query.status : 'all';
+    const scope = req.query.scope === 'all' ? 'all' : 'real';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
     const page = Math.max(parseInt(req.query.page as string, 10) || 1, 1);
     const limit = Math.min(Math.max(parseInt(req.query.limit as string, 10) || 25, 1), 100);
@@ -366,7 +445,9 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
       );
     }
 
-    const whereSql = `WHERE ${conditions.join(' AND ')}`;
+    const kpiWhereSql = `WHERE ${[...conditions, 'g.is_real_player = TRUE'].join(' AND ')}`;
+    const rowsConditions = scope === 'real' ? [...conditions, 'g.is_real_player = TRUE'] : conditions;
+    const rowsWhereSql = `WHERE ${rowsConditions.join(' AND ')}`;
 
     const unionCte = `
       WITH unified_games AS (
@@ -377,14 +458,23 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
           gr.room_id as channel,
           CONCAT('Cartela #', gt.cartela_id) as detail,
           gt.bet_amount,
+          COALESCE(gt.cash_amount, 0) as cash_amount,
+          COALESCE(gt.bonus_amount, 0) as bonus_amount,
           CASE
-            WHEN gt.status = 'won' THEN ROUND(COALESCE(gr.winner_payout, 0) / GREATEST(jsonb_array_length(COALESCE(gr.winner_user_ids, '[]'::jsonb)), 1), 2)
+            WHEN gt.status = 'won' THEN ROUND(COALESCE(gr.winner_payout, 0) / GREATEST(jsonb_array_length(COALESCE(gr.winner_cartelas, '[]'::jsonb)), 1), 2)
             ELSE 0.00
           END as payout_amount,
+          CASE
+            WHEN gt.status = 'won' THEN ROUND(COALESCE(gr.winner_payout, 0) / GREATEST(jsonb_array_length(COALESCE(gr.winner_cartelas, '[]'::jsonb)), 1), 2)
+            ELSE 0.00
+          END as cash_payout_amount,
           gt.status,
           gt.created_at,
           u.full_name as player_name,
-          u.phone as player_phone
+          u.phone as player_phone,
+          COALESCE(u.is_test_account, FALSE) as is_test_account,
+          COALESCE(u.is_bot, FALSE) as is_bot,
+          (${realPlayerSql('u')}) as is_real_player
         FROM game_tickets gt
         JOIN game_rounds gr ON gt.round_id = gr.id
         LEFT JOIN users u ON gt.user_id = u.id
@@ -398,34 +488,48 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
           CONCAT(kt.spot_count, '-Spot') as channel,
           CONCAT(kt.hit_count, '/', kt.spot_count, ' hits (', kt.multiplier, 'x)') as detail,
           kt.bet_amount,
+          CASE WHEN kt.is_bonus = FALSE THEN kt.bet_amount ELSE 0.00 END as cash_amount,
+          CASE WHEN kt.is_bonus = TRUE THEN kt.bet_amount ELSE 0.00 END as bonus_amount,
           COALESCE(kt.payout_amount, 0) as payout_amount,
+          CASE WHEN kt.is_bonus = FALSE THEN COALESCE(kt.payout_amount, 0) ELSE 0.00 END as cash_payout_amount,
           kt.status,
           kt.created_at,
           u.full_name as player_name,
-          u.phone as player_phone
+          u.phone as player_phone,
+          COALESCE(u.is_test_account, FALSE) as is_test_account,
+          COALESCE(u.is_bot, FALSE) as is_bot,
+          (${realPlayerSql('u')}) as is_real_player
         FROM keno_tickets kt
         LEFT JOIN users u ON kt.user_id = u.id
       )
     `;
 
-    const [aggRes, rowsRes] = await Promise.all([
+    const [aggRes, rowsCountRes, rowsRes] = await Promise.all([
       query(
         `${unionCte}
          SELECT
            COUNT(*) as total_count,
            COUNT(*) FILTER (WHERE g.game_type = 'bingo') as bingo_count,
            COUNT(*) FILTER (WHERE g.game_type = 'keno') as keno_count,
-           COALESCE(SUM(g.bet_amount), 0) as total_wagered,
-           COALESCE(SUM(g.payout_amount), 0) as total_payout
+           COALESCE(SUM(g.cash_amount) FILTER (WHERE g.status NOT IN ('cancelled', 'refunded')), 0) as total_wagered,
+           COALESCE(SUM(g.bonus_amount) FILTER (WHERE g.status NOT IN ('cancelled', 'refunded')), 0) as bonus_wagered,
+           COALESCE(SUM(g.cash_payout_amount), 0) as total_payout
          FROM unified_games g
-         ${whereSql}`,
+         ${kpiWhereSql}`,
+        params
+      ),
+      query(
+        `${unionCte}
+         SELECT COUNT(*) as total_rows
+         FROM unified_games g
+         ${rowsWhereSql}`,
         params
       ),
       query(
         `${unionCte}
          SELECT g.*
          FROM unified_games g
-         ${whereSql}
+         ${rowsWhereSql}
          ORDER BY g.created_at DESC
          LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
         [...params, limit, offset]
@@ -434,17 +538,21 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
 
     const agg = aggRes.rows[0] || {};
     const totalCount = parseInt(agg.total_count || '0', 10);
+    const totalRowsCount = parseInt(rowsCountRes.rows[0]?.total_rows || '0', 10);
     const totalWagered = Number(parseFloat(agg.total_wagered || '0').toFixed(2));
+    const bonusWagered = Number(parseFloat(agg.bonus_wagered || '0').toFixed(2));
     const totalPayout = Number(parseFloat(agg.total_payout || '0').toFixed(2));
 
     return res.json({
       success: true,
       periodLabel: label,
+      scope,
       kpis: {
         totalTickets: totalCount,
         bingoCount: parseInt(agg.bingo_count || '0', 10),
         kenoCount: parseInt(agg.keno_count || '0', 10),
         totalWagered,
+        bonusWagered,
         totalPayout,
         houseProfit: Number((totalWagered - totalPayout).toFixed(2))
       },
@@ -459,11 +567,13 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
         status: r.status,
         createdAt: r.created_at,
         playerName: r.player_name || 'Player',
-        playerPhone: r.player_phone || '—'
+        playerPhone: r.player_phone || '—',
+        isTestAccount: Boolean(r.is_test_account),
+        isBot: Boolean(r.is_bot)
       })),
-      totalCount,
+      totalCount: totalRowsCount,
       page,
-      totalPages: Math.ceil(totalCount / limit) || 1
+      totalPages: Math.ceil(totalRowsCount / limit) || 1
     });
   } catch (err: any) {
     console.error('❌ [Admin All Games History Error]:', err);

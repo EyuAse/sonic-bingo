@@ -180,6 +180,8 @@ interface AdminContextType {
   totalWithdrawnToday: number;
   totalHouseProfit: number;
   todayHouseProfit: number;
+  netPlatformCashProfit: number;
+  realCashGamingProfit: number;
   todayGamesPlayed: number;
   todayNetCashProfit: number;
   pendingTransactionsCount: number;
@@ -423,6 +425,8 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [totalWithdrawnToday, setTotalWithdrawnToday] = useState<number>(0);
   const [totalHouseProfit, setTotalHouseProfit] = useState<number>(0);
   const [todayHouseProfit, setTodayHouseProfit] = useState<number>(0);
+  const [netPlatformCashProfit, setNetPlatformCashProfit] = useState<number>(0);
+  const [realCashGamingProfit, setRealCashGamingProfit] = useState<number>(0);
   const [todayGamesPlayed, setTodayGamesPlayed] = useState<number>(0);
   const [todayNetCashProfit, setTodayNetCashProfit] = useState<number>(0);
   const [totalAgentsCount, setTotalAgentsCount] = useState<number>(0);
@@ -566,6 +570,12 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         }
         if (typeof statsRes.stats.todayHouseRevenue === 'number') {
           setTodayHouseProfit(statsRes.stats.todayHouseRevenue);
+        }
+        if (typeof statsRes.stats.netPlatformCashProfit === 'number') {
+          setNetPlatformCashProfit(statsRes.stats.netPlatformCashProfit);
+        }
+        if (typeof statsRes.stats.realCashGamingProfit === 'number') {
+          setRealCashGamingProfit(statsRes.stats.realCashGamingProfit);
         }
         if (typeof statsRes.stats.todayGamesPlayed === 'number') {
           setTodayGamesPlayed(statsRes.stats.todayGamesPlayed);
@@ -903,6 +913,8 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         totalWithdrawnToday,
         totalHouseProfit,
         todayHouseProfit,
+        netPlatformCashProfit,
+        realCashGamingProfit,
         todayGamesPlayed,
         todayNetCashProfit,
         pendingTransactionsCount,

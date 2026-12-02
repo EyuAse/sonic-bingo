@@ -18,6 +18,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   const {
     totalHouseProfit,
     todayHouseProfit,
+    netPlatformCashProfit,
+    realCashGamingProfit,
+    totalDepositedToday,
+    totalWithdrawnToday,
     users,
     totalUsersCount,
     userStats,
@@ -36,7 +40,9 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
   const { showToast } = useApp();
 
   const activePlayersCount = userStats?.activePlayers ?? (users.filter(u => u.status === 'active').length || users.length || 0);
-  const platformRevenue = totalHouseProfit || todayHouseProfit || 0;
+  const platformNetCash = netPlatformCashProfit ?? (totalDepositedToday - totalWithdrawnToday);
+  const isCashProfit = platformNetCash >= 0;
+  const gamingCashProfit = realCashGamingProfit ?? (totalHouseProfit || todayHouseProfit || 0);
 
   // Helper number formatter
   const formatNumber = (num: number) => Number(num || 0).toLocaleString('en-US');
@@ -103,12 +109,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
 
       {/* 2. Top 4 Stat Cards Grid (.g4) */}
       <div className="grid g4">
-        {/* Card 1: Platform Revenue (Dark Charcoal Gradient) */}
+        {/* Card 1: Platform Net Cash Profit (Deposits - Withdrawals) */}
         <div className="card d">
-          <div className="lab">Platform Revenue</div>
-          <div className="val">ETB {formatNumber(platformRevenue)}</div>
+          <div className="lab">Platform Net Cash Profit</div>
+          <div className="val" style={{ color: isCashProfit ? '#4ade80' : '#f87171' }}>
+            {isCashProfit ? '+' : '-'}ETB {formatNumber(Math.abs(platformNetCash))}
+          </div>
           <div className="tr">
-            <span className="up">{TRD} Live</span> net platform profit
+            <span className="up">{TRD} Dep − Wd</span> · Bingo+Keno Cash: ETB {formatNumber(gamingCashProfit)}
           </div>
         </div>
 

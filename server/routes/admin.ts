@@ -13,6 +13,7 @@ import { adminCashflowRouter } from './admin_cashflow.ts';
 import { adminKenoRouter } from './admin_keno.ts';
 import { adminBingoRouter } from './admin_bingo.ts';
 import { adminAffiliatesRouter } from './admin_affiliates.ts';
+import { realPlayerSql, nonTestUserSql } from '../utils/adminFilters.ts';
 
 const router = Router();
 
@@ -250,23 +251,29 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
 
     // 1. Authoritative Network KPI Ribbon from PostgreSQL
     const [depStatsRes, wdStatsRes, floatStatsRes, commStatsRes] = await Promise.all([
-      // Today's P2P Deposits
+      // Today's P2P Deposits (excluding test accounts)
       query(`
         SELECT 
-          COALESCE(SUM(amount), 0) as amount,
+          COALESCE(SUM(adr.amount), 0) as amount,
           COUNT(*) as count,
-          COALESCE(SUM(amount * 0.05), 0) as commission
-        FROM agent_deposit_requests
-        WHERE status = 'approved' AND created_at >= CURRENT_DATE
+          COALESCE(SUM(adr.amount * 0.05), 0) as commission
+        FROM agent_deposit_requests adr
+        JOIN users u ON adr.player_id = u.id
+        WHERE adr.status = 'approved'
+          AND ${nonTestUserSql('u')}
+          AND adr.created_at >= CURRENT_DATE
       `),
-      // Today's P2P Withdrawals
+      // Today's P2P Withdrawals (excluding test accounts)
       query(`
         SELECT 
-          COALESCE(SUM(amount), 0) as amount,
+          COALESCE(SUM(awr.amount), 0) as amount,
           COUNT(*) as count,
-          COALESCE(SUM(COALESCE(agent_commission_earned, amount * 0.02)), 0) as commission
-        FROM agent_withdrawal_requests
-        WHERE status = 'approved' AND created_at >= CURRENT_DATE
+          COALESCE(SUM(COALESCE(awr.agent_commission_earned, awr.amount * 0.02)), 0) as commission
+        FROM agent_withdrawal_requests awr
+        JOIN users u ON awr.player_id = u.id
+        WHERE awr.status = 'approved'
+          AND ${nonTestUserSql('u')}
+          AND awr.created_at >= CURRENT_DATE
       `),
       // Agent Float in Circulation
       query(`
@@ -1151,6 +1158,8 @@ router.get('/stats', requireAdmin, async (_req, res) => {
       depositSumRes,
       withdrawSumRes,
       roundsStatsRes,
+      bingoWinRes,
+      kenoStatsRes,
       netCashRes,
       jackpotPoolRes,
       jackpotPaidRes,
@@ -1158,17 +1167,73 @@ router.get('/stats', requireAdmin, async (_req, res) => {
       weeklyRevenueRes
     ] = await Promise.all([
       query(
-        "SELECT COUNT(*) as count FROM users WHERE role = 'player' AND (is_bot IS NULL OR is_bot = false) AND full_name NOT LIKE 'Synthetic%'"
+        `SELECT COUNT(*) as count FROM users WHERE role = 'player' AND ${realPlayerSql('users')}`
       ),
-      query("SELECT COALESCE(SUM(amount), 0) as total FROM deposit_requests WHERE status = 'approved'"),
-      query("SELECT COALESCE(SUM(amount), 0) as total FROM withdrawal_requests WHERE status = 'approved'"),
+      query(
+        `SELECT
+           COALESCE((
+             SELECT SUM(dr.amount) FROM deposit_requests dr
+             JOIN users u ON dr.user_id = u.id
+             WHERE dr.status = 'approved' AND ${nonTestUserSql('u')}
+           ), 0) +
+           COALESCE((
+             SELECT SUM(adr.amount) FROM agent_deposit_requests adr
+             JOIN users u ON adr.player_id = u.id
+             WHERE adr.status = 'approved' AND ${nonTestUserSql('u')}
+           ), 0) as total`
+      ),
+      query(
+        `SELECT
+           COALESCE((
+             SELECT SUM(wr.amount) FROM withdrawal_requests wr
+             JOIN users u ON wr.user_id = u.id
+             WHERE wr.status = 'approved' AND ${nonTestUserSql('u')}
+           ), 0) +
+           COALESCE((
+             SELECT SUM(awr.amount) FROM agent_withdrawal_requests awr
+             JOIN users u ON awr.player_id = u.id
+             WHERE awr.status IN ('approved', 'completed') AND ${nonTestUserSql('u')}
+           ), 0) as total`
+      ),
       query(`
         SELECT 
-          COUNT(*) as total_games_played,
-          COUNT(*) FILTER (WHERE started_at >= CURRENT_DATE) as today_games_played,
-          COALESCE(SUM(platform_fee), 0) as total_house_revenue,
-          COALESCE(SUM(platform_fee) FILTER (WHERE started_at >= CURRENT_DATE), 0) as today_house_revenue
-        FROM game_rounds
+          (SELECT COUNT(*) FROM game_rounds) as total_games_played,
+          (SELECT COUNT(*) FROM game_rounds WHERE started_at >= CURRENT_DATE) as today_games_played,
+          COALESCE(SUM(gt.cash_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as bingo_cash_staked,
+          COALESCE(SUM(gt.bonus_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as bingo_bonus_staked,
+          COALESCE(SUM(
+            CASE WHEN gt.status NOT IN ('cancelled', 'refunded') AND COALESCE(gr.platform_fee, 0) > 0
+              THEN ROUND(gt.cash_amount * 0.20, 2)
+              ELSE 0
+            END
+          ), 0) as total_house_revenue,
+          COALESCE(SUM(
+            CASE WHEN gt.created_at >= CURRENT_DATE AND gt.status NOT IN ('cancelled', 'refunded') AND COALESCE(gr.platform_fee, 0) > 0
+              THEN ROUND(gt.cash_amount * 0.20, 2)
+              ELSE 0
+            END
+          ), 0) as today_house_revenue
+        FROM game_tickets gt
+        JOIN users u ON gt.user_id = u.id
+        LEFT JOIN game_rounds gr ON gt.round_id = gr.id
+        WHERE ${realPlayerSql('u')}
+      `),
+      query(`
+        SELECT COALESCE(SUM(wt.amount), 0) as bingo_real_payouts
+        FROM wallet_transactions wt
+        JOIN users u ON wt.user_id = u.id
+        WHERE ${realPlayerSql('u')}
+          AND wt.type = 'win'
+          AND (wt.reference_code LIKE 'WIN-ARENA-%' OR (wt.description ILIKE '%Bingo%' AND wt.description NOT ILIKE '%Keno%'))
+      `),
+      query(`
+        SELECT
+          COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = FALSE), 0) as keno_cash_staked,
+          COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.is_bonus = FALSE), 0) as keno_cash_payouts,
+          COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = TRUE), 0) as keno_bonus_staked
+        FROM keno_tickets kt
+        JOIN users u ON kt.user_id = u.id
+        WHERE ${realPlayerSql('u')}
       `),
       query(`
         SELECT 
@@ -1179,7 +1244,7 @@ router.get('/stats', requireAdmin, async (_req, res) => {
         JOIN users u ON wt.user_id = u.id
         WHERE wt.created_at >= CURRENT_DATE
           AND u.role = 'player'
-          AND (u.is_bot IS NULL OR u.is_bot = false)
+          AND ${realPlayerSql('u')}
       `),
       query("SELECT COALESCE(SUM(balance), 0) as total_jackpot_pool FROM jackpot_pool"),
       query("SELECT COALESCE(SUM(amount), 0) as total_jackpot_paid FROM jackpot_winners"),
@@ -1191,27 +1256,74 @@ router.get('/stats', requireAdmin, async (_req, res) => {
         FROM agent_profiles
       `),
       query(`
+        WITH daily_bingo_fee AS (
+          SELECT
+            DATE(gt.created_at) as dt,
+            COALESCE(SUM(
+              CASE WHEN gt.status NOT IN ('cancelled', 'refunded') AND COALESCE(gr.platform_fee, 0) > 0
+                THEN ROUND(gt.cash_amount * 0.20, 2)
+                ELSE 0
+              END
+            ), 0) as bingo_rev
+          FROM game_tickets gt
+          JOIN users u ON gt.user_id = u.id
+          LEFT JOIN game_rounds gr ON gt.round_id = gr.id
+          WHERE gt.created_at >= CURRENT_DATE - INTERVAL '6 days'
+            AND ${realPlayerSql('u')}
+          GROUP BY DATE(gt.created_at)
+        ),
+        daily_keno_rev AS (
+          SELECT
+            DATE(kt.created_at) as dt,
+            COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = FALSE), 0) -
+            COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.is_bonus = FALSE), 0) as keno_rev
+          FROM keno_tickets kt
+          JOIN users u ON kt.user_id = u.id
+          WHERE kt.created_at >= CURRENT_DATE - INTERVAL '6 days'
+            AND ${realPlayerSql('u')}
+          GROUP BY DATE(kt.created_at)
+        )
         SELECT 
           TO_CHAR(d::date, 'Dy') as day_name,
           TO_CHAR(d::date, 'YYYY-MM-DD') as round_date,
-          COALESCE(SUM(gr.platform_fee), 0) as daily_revenue
+          COALESCE(dbf.bingo_rev, 0) + COALESCE(dkr.keno_rev, 0) as daily_revenue
         FROM generate_series(CURRENT_DATE - INTERVAL '6 days', CURRENT_DATE, '1 day'::interval) d
-        LEFT JOIN game_rounds gr ON DATE(gr.started_at) = d::date
-        GROUP BY d::date
+        LEFT JOIN daily_bingo_fee dbf ON dbf.dt = d::date
+        LEFT JOIN daily_keno_rev dkr ON dkr.dt = d::date
         ORDER BY d::date ASC
       `)
     ]);
 
     const rStats = roundsStatsRes.rows[0] || {};
+    const kStats = kenoStatsRes.rows[0] || {};
     const netCash = parseFloat(netCashRes.rows[0]?.today_net_cash_profit || '0');
     const aStats = agentStatsRes.rows[0] || {};
+    const totalDeposits = parseFloat(depositSumRes.rows[0]?.total || '0');
+    const totalWithdrawals = parseFloat(withdrawSumRes.rows[0]?.total || '0');
+    const bingoCashStaked = parseFloat(rStats.bingo_cash_staked || '0');
+    const bingoBonusStaked = parseFloat(rStats.bingo_bonus_staked || '0');
+    const bingoRealPayouts = parseFloat(bingoWinRes.rows[0]?.bingo_real_payouts || '0');
+    const kenoCashStaked = parseFloat(kStats.keno_cash_staked || '0');
+    const kenoCashPayouts = parseFloat(kStats.keno_cash_payouts || '0');
+    const kenoBonusStaked = parseFloat(kStats.keno_bonus_staked || '0');
+
+    const bingoCashProfit = Number((bingoCashStaked - bingoRealPayouts).toFixed(2));
+    const kenoCashProfit = Number((kenoCashStaked - kenoCashPayouts).toFixed(2));
+    const realCashGamingProfit = Number((bingoCashProfit + kenoCashProfit).toFixed(2));
+    const netPlatformCashProfit = Number((totalDeposits - totalWithdrawals).toFixed(2));
 
     return res.json({
       success: true,
       stats: {
         totalPlayers: parseInt(userCountRes.rows[0]?.count || '0', 10),
-        totalDeposits: parseFloat(depositSumRes.rows[0]?.total || '0'),
-        totalWithdrawals: parseFloat(withdrawSumRes.rows[0]?.total || '0'),
+        totalDeposits,
+        totalWithdrawals,
+        netPlatformCashProfit,
+        realCashGamingProfit,
+        bingoCashProfit,
+        kenoCashProfit,
+        bonusBingoTurnover: bingoBonusStaked,
+        bonusKenoTurnover: kenoBonusStaked,
         totalGamesPlayed: parseInt(rStats.total_games_played || '0', 10),
         todayGamesPlayed: parseInt(rStats.today_games_played || '0', 10),
         totalHouseRevenue: parseFloat(rStats.total_house_revenue || '0'),

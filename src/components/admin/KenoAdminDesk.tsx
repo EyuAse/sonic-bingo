@@ -236,9 +236,9 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
         <>
           {/* 4 Industry-Standard Keno Financial & Player KPIs */}
           <div className="grid g4">
-            {/* Card 1: House Net Profit / Loss */}
+            {/* Card 1: House Net Cash Profit / Loss */}
             <div className="card d">
-              <div className="lab">House Net Profit / Loss</div>
+              <div className="lab">True Keno Cash Profit</div>
               <div
                 className="val"
                 style={{ color: isProfit ? '#4ade80' : '#f87171' }}
@@ -247,8 +247,9 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
               </div>
               <div className="tr">
                 <span className={isProfit ? 'up' : 'dn'}>
-                  {isProfit ? 'Profit' : 'Loss'} ({Number(kpis?.holdPercent || 0).toFixed(1)}% hold)
+                  {isProfit ? 'Cash Profit' : 'Cash Loss'} ({Number(kpis?.holdPercent || 0).toFixed(1)}% hold)
                 </span>
+                {' · '}Bonus Excluded: ETB {fmtETB(kpis?.bonusTurnover || 0)}
               </div>
             </div>
 

@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import { query, withTransaction } from '../db.ts';
 import { io } from '../io.ts';
 import { telegramBotService } from '../services/telegramBotService.ts';
+import { nonTestUserSql } from '../utils/adminFilters.ts';
 
 const router = Router();
 
@@ -336,14 +337,16 @@ router.get('/queue', requireWithdrawalAdmin, async (_req: WithdrawalAdminRequest
       };
     }));
 
-    // 3. Today's live settlement metrics
+    // 3. Today's live settlement metrics (excluding developer/test accounts)
     const todayStatsRes = await query(`
       SELECT 
-        COUNT(*) FILTER (WHERE status = 'approved' AND reviewed_at >= CURRENT_DATE) as approved_count,
-        COALESCE(SUM(amount) FILTER (WHERE status = 'approved' AND reviewed_at >= CURRENT_DATE), 0) as approved_amount,
-        COUNT(*) FILTER (WHERE status = 'rejected' AND reviewed_at >= CURRENT_DATE) as rejected_count,
-        COALESCE(SUM(amount) FILTER (WHERE status = 'rejected' AND reviewed_at >= CURRENT_DATE), 0) as rejected_amount
-      FROM withdrawal_requests
+        COUNT(*) FILTER (WHERE w.status = 'approved' AND w.reviewed_at >= CURRENT_DATE) as approved_count,
+        COALESCE(SUM(w.amount) FILTER (WHERE w.status = 'approved' AND w.reviewed_at >= CURRENT_DATE), 0) as approved_amount,
+        COUNT(*) FILTER (WHERE w.status = 'rejected' AND w.reviewed_at >= CURRENT_DATE) as rejected_count,
+        COALESCE(SUM(w.amount) FILTER (WHERE w.status = 'rejected' AND w.reviewed_at >= CURRENT_DATE), 0) as rejected_amount
+      FROM withdrawal_requests w
+      JOIN users u ON w.user_id = u.id
+      WHERE ${nonTestUserSql('u')}
     `);
 
     const todayStats = todayStatsRes.rows[0] || {};
@@ -386,10 +389,14 @@ router.get('/history', requireWithdrawalAdmin, async (req: WithdrawalAdminReques
       to,
       status = 'All',
       method = 'All',
+      scope = 'real',
       search = '',
       page = '0',
       limit = '10'
     } = req.query;
+
+    const testFilter = scope === 'all' ? '1=1' : nonTestUserSql('u');
+    const kpiTestFilter = nonTestUserSql('u');
 
     const pageNum = Math.max(0, parseInt(String(page), 10) || 0);
     const limitNum = Math.min(100, Math.max(1, parseInt(String(limit), 10) || 10));
@@ -462,7 +469,7 @@ router.get('/history', requireWithdrawalAdmin, async (req: WithdrawalAdminReques
       FROM withdrawal_requests w
       JOIN users u ON w.user_id = u.id
       LEFT JOIN wallets wal ON wal.user_id = u.id
-      WHERE ${dateFilter} AND ${statusFilter} AND ${methodFilter} AND ${searchFilter}
+      WHERE ${dateFilter} AND ${statusFilter} AND ${methodFilter} AND ${searchFilter} AND ${testFilter}
       ORDER BY w.created_at DESC
       LIMIT ${limitNum} OFFSET ${offset}
     `;
@@ -471,10 +478,10 @@ router.get('/history', requireWithdrawalAdmin, async (req: WithdrawalAdminReques
       SELECT COUNT(*) as total
       FROM withdrawal_requests w
       JOIN users u ON w.user_id = u.id
-      WHERE ${dateFilter} AND ${statusFilter} AND ${methodFilter} AND ${searchFilter}
+      WHERE ${dateFilter} AND ${statusFilter} AND ${methodFilter} AND ${searchFilter} AND ${testFilter}
     `;
 
-    // 2. Fetch KPIs for the selected range
+    // 2. Fetch KPIs for the selected range (always excluding developer/test accounts)
     const kpiQuery = `
       SELECT 
         COUNT(*) as total_requests,
@@ -487,7 +494,7 @@ router.get('/history', requireWithdrawalAdmin, async (req: WithdrawalAdminReques
         AVG(EXTRACT(EPOCH FROM (w.reviewed_at - w.created_at)) / 60) FILTER (WHERE w.reviewed_at IS NOT NULL) as avg_decision_minutes
       FROM withdrawal_requests w
       JOIN users u ON w.user_id = u.id
-      WHERE ${dateFilter} AND ${methodFilter} AND ${searchFilter}
+      WHERE ${dateFilter} AND ${methodFilter} AND ${searchFilter} AND ${kpiTestFilter}
     `;
 
     const [rowsRes, countRes, kpiRes] = await Promise.all([
