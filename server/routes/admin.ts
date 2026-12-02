@@ -249,9 +249,25 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
       search?: string;
     };
 
-    // 1. Authoritative Network KPI Ribbon from PostgreSQL
-    const [depStatsRes, wdStatsRes, floatStatsRes, commStatsRes] = await Promise.all([
-      // Today's P2P Deposits (excluding test accounts)
+    const resolveDateSql = (col: string) => {
+      if (timeframe === 'today') return `${col} >= CURRENT_DATE`;
+      if (timeframe === 'yesterday') return `${col} >= CURRENT_DATE - INTERVAL '1 day' AND ${col} < CURRENT_DATE`;
+      if (timeframe === 'week') return `${col} >= NOW() - INTERVAL '7 days'`;
+      if (timeframe === 'month') return `${col} >= NOW() - INTERVAL '30 days'`;
+      return '1=1';
+    };
+
+    const adrDateSql = resolveDateSql('COALESCE(adr.resolved_at, adr.created_at)');
+    const awrDateSql = resolveDateSql('COALESCE(awr.resolved_at, awr.created_at)');
+    const wrDateSql = resolveDateSql('COALESCE(wr.reviewed_at, wr.created_at)');
+    const adrCreatedSql = resolveDateSql('adr.created_at');
+    const awrCreatedSql = resolveDateSql('awr.created_at');
+    const wrCreatedSql = resolveDateSql('wr.created_at');
+    const voucherDateSql = resolveDateSql('COALESCE(v.redeemed_at, v.created_at)');
+
+    // 1. Authoritative Network KPI Ribbon from PostgreSQL (excluding test accounts)
+    const [depStatsRes, wdStatsRes, directWdStatsRes, voucherStatsRes, pendingStatsRes, rejectedStatsRes, floatStatsRes, commStatsRes] = await Promise.all([
+      // Settled P2P Deposits in selected period
       query(`
         SELECT 
           COALESCE(SUM(adr.amount), 0) as amount,
@@ -261,9 +277,9 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
         JOIN users u ON adr.player_id = u.id
         WHERE adr.status = 'approved'
           AND ${nonTestUserSql('u')}
-          AND adr.created_at >= CURRENT_DATE
+          AND ${adrDateSql}
       `),
-      // Today's P2P Withdrawals (excluding test accounts)
+      // Settled P2P Withdrawals in selected period
       query(`
         SELECT 
           COALESCE(SUM(awr.amount), 0) as amount,
@@ -271,9 +287,49 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
           COALESCE(SUM(COALESCE(awr.agent_commission_earned, awr.amount * 0.02)), 0) as commission
         FROM agent_withdrawal_requests awr
         JOIN users u ON awr.player_id = u.id
-        WHERE awr.status = 'approved'
+        WHERE awr.status IN ('approved', 'completed')
           AND ${nonTestUserSql('u')}
-          AND awr.created_at >= CURRENT_DATE
+          AND ${awrDateSql}
+      `),
+      // Settled Direct Withdrawals (approved by Withdrawal Admin) in selected period
+      query(`
+        SELECT
+          COALESCE(SUM(wr.amount), 0) as amount,
+          COUNT(*) as count
+        FROM withdrawal_requests wr
+        JOIN users u ON wr.user_id = u.id
+        WHERE wr.status = 'approved'
+          AND ${nonTestUserSql('u')}
+          AND ${wrDateSql}
+      `),
+      // Redeemed Agent Cashout Vouchers in selected period
+      query(`
+        SELECT
+          COALESCE(SUM(v.amount), 0) as amount,
+          COUNT(*) as count,
+          COALESCE(SUM(COALESCE(v.agent_commission_earned, ROUND(v.amount * 0.015, 2))), 0) as commission
+        FROM agent_cashout_vouchers v
+        JOIN users u ON v.user_id = u.id
+        WHERE v.status = 'redeemed'
+          AND ${nonTestUserSql('u')}
+          AND ${voucherDateSql}
+      `),
+      // Pending Action Queue (currently open pending P2P deposits + P2P withdrawals + Direct withdrawals)
+      query(`
+        SELECT
+          (SELECT COUNT(*) FROM agent_deposit_requests adr JOIN users u ON adr.player_id = u.id WHERE adr.status = 'pending' AND ${nonTestUserSql('u')}) as pending_dep_count,
+          (SELECT COALESCE(SUM(adr.amount), 0) FROM agent_deposit_requests adr JOIN users u ON adr.player_id = u.id WHERE adr.status = 'pending' AND ${nonTestUserSql('u')}) as pending_dep_amount,
+          (SELECT COUNT(*) FROM agent_withdrawal_requests awr JOIN users u ON awr.player_id = u.id WHERE awr.status = 'pending' AND ${nonTestUserSql('u')}) +
+          (SELECT COUNT(*) FROM withdrawal_requests wr JOIN users u ON wr.user_id = u.id WHERE wr.status = 'pending' AND ${nonTestUserSql('u')}) as pending_wd_count,
+          (SELECT COALESCE(SUM(awr.amount), 0) FROM agent_withdrawal_requests awr JOIN users u ON awr.player_id = u.id WHERE awr.status = 'pending' AND ${nonTestUserSql('u')}) +
+          (SELECT COALESCE(SUM(wr.amount), 0) FROM withdrawal_requests wr JOIN users u ON wr.user_id = u.id WHERE wr.status = 'pending' AND ${nonTestUserSql('u')}) as pending_wd_amount
+      `),
+      // Rejected orders in selected period (P2P + Direct withdrawals)
+      query(`
+        SELECT
+          (SELECT COUNT(*) FROM agent_deposit_requests adr JOIN users u ON adr.player_id = u.id WHERE adr.status = 'rejected' AND ${nonTestUserSql('u')} AND ${adrCreatedSql}) +
+          (SELECT COUNT(*) FROM agent_withdrawal_requests awr JOIN users u ON awr.player_id = u.id WHERE awr.status = 'rejected' AND ${nonTestUserSql('u')} AND ${awrCreatedSql}) +
+          (SELECT COUNT(*) FROM withdrawal_requests wr JOIN users u ON wr.user_id = u.id WHERE wr.status = 'rejected' AND ${nonTestUserSql('u')} AND ${wrCreatedSql}) as rejected_count
       `),
       // Agent Float in Circulation
       query(`
@@ -288,12 +344,41 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
       `)
     ]);
 
+    const settledDepositsAmount = parseFloat(depStatsRes.rows[0]?.amount || '0');
+    const settledDepositsCount = parseInt(depStatsRes.rows[0]?.count || '0', 10);
+    const settledP2pWithdrawalsCount =
+      parseInt(wdStatsRes.rows[0]?.count || '0', 10) +
+      parseInt(voucherStatsRes.rows[0]?.count || '0', 10);
+    const settledDirectWithdrawalsCount = parseInt(directWdStatsRes.rows[0]?.count || '0', 10);
+    const settledWithdrawalsAmount =
+      parseFloat(wdStatsRes.rows[0]?.amount || '0') +
+      parseFloat(voucherStatsRes.rows[0]?.amount || '0') +
+      parseFloat(directWdStatsRes.rows[0]?.amount || '0');
+    const settledWithdrawalsCount = settledP2pWithdrawalsCount + settledDirectWithdrawalsCount;
+    const pendingDepositsCount = parseInt(pendingStatsRes.rows[0]?.pending_dep_count || '0', 10);
+    const pendingWithdrawalsCount = parseInt(pendingStatsRes.rows[0]?.pending_wd_count || '0', 10);
+    const pendingAmount =
+      parseFloat(pendingStatsRes.rows[0]?.pending_dep_amount || '0') +
+      parseFloat(pendingStatsRes.rows[0]?.pending_wd_amount || '0');
+
     const stats = {
-      todayDepositsAmount: parseFloat(depStatsRes.rows[0]?.amount || '0'),
-      todayDepositsCount: parseInt(depStatsRes.rows[0]?.count || '0', 10),
+      pendingAmount: Number(pendingAmount.toFixed(2)),
+      pendingCount: pendingDepositsCount + pendingWithdrawalsCount,
+      pendingDepositsCount,
+      pendingWithdrawalsCount,
+      settledDepositsAmount: Number(settledDepositsAmount.toFixed(2)),
+      settledDepositsCount,
+      settledWithdrawalsAmount: Number(settledWithdrawalsAmount.toFixed(2)),
+      settledWithdrawalsCount,
+      settledP2pWithdrawalsCount,
+      settledDirectWithdrawalsCount,
+      netCashierFlow: Number((settledDepositsAmount - settledWithdrawalsAmount).toFixed(2)),
+      rejectedOrdersCount: parseInt(rejectedStatsRes.rows[0]?.rejected_count || '0', 10),
+      todayDepositsAmount: settledDepositsAmount,
+      todayDepositsCount: settledDepositsCount,
       todayDepositsCommission: parseFloat(depStatsRes.rows[0]?.commission || '0'),
-      todayWithdrawalsAmount: parseFloat(wdStatsRes.rows[0]?.amount || '0'),
-      todayWithdrawalsCount: parseInt(wdStatsRes.rows[0]?.count || '0', 10),
+      todayWithdrawalsAmount: settledWithdrawalsAmount,
+      todayWithdrawalsCount: settledWithdrawalsCount,
       todayWithdrawalsFee: parseFloat(wdStatsRes.rows[0]?.commission || '0'),
       agentFloatCirculation: parseFloat(floatStatsRes.rows[0]?.total_float || '0'),
       totalCommissionDistributed: parseFloat(commStatsRes.rows[0]?.total_comm || '0')
@@ -305,6 +390,8 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
 
     if (timeframe === 'today') {
       whereClauses.push(`created_at >= CURRENT_DATE`);
+    } else if (timeframe === 'yesterday') {
+      whereClauses.push(`created_at >= CURRENT_DATE - INTERVAL '1 day' AND created_at < CURRENT_DATE`);
     } else if (timeframe === 'week') {
       whereClauses.push(`created_at >= NOW() - INTERVAL '7 days'`);
     } else if (timeframe === 'month') {
@@ -396,6 +483,62 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
         JOIN users u ON awr.player_id = u.id
         JOIN agent_profiles ap ON awr.agent_id = ap.id
         LEFT JOIN users au ON ap.user_id = au.id
+
+        UNION ALL
+
+        SELECT
+          v.id,
+          'withdrawal' as type,
+          v.amount,
+          'Cash Counter' as payment_method,
+          COALESCE(u.phone, '') as player_phone,
+          v.voucher_code as reference_number,
+          'approved' as status,
+          NULL as rejection_reason,
+          NULL as receipt_image,
+          COALESCE(v.agent_commission_earned, ROUND(v.amount * 0.015, 2)) as agent_commission,
+          COALESCE(v.redeemed_at, v.created_at) as created_at,
+          v.redeemed_at as resolved_at,
+          u.id as user_id,
+          u.full_name as user_name,
+          u.phone as user_phone,
+          ap.id as agent_id,
+          ap.agent_code,
+          COALESCE(au.full_name, ap.telebirr_name, CONCAT('Sonic Agent #', ap.agent_code)) as agent_name,
+          ap.telebirr_phone as agent_telebirr,
+          ap.cbe_account as agent_cbe
+        FROM agent_cashout_vouchers v
+        JOIN users u ON v.user_id = u.id
+        JOIN agent_profiles ap ON v.redeemed_by_agent_id = ap.id
+        LEFT JOIN users au ON ap.user_id = au.id
+        WHERE v.status = 'redeemed'
+
+        UNION ALL
+
+        SELECT
+          wr.id,
+          'withdrawal' as type,
+          wr.amount,
+          COALESCE(wr.payment_method, 'Telebirr') as payment_method,
+          COALESCE(wr.account_phone, u.phone, '') as player_phone,
+          COALESCE(wr.payout_reference, CONCAT('WD-', UPPER(COALESCE(wr.payment_method, 'TELEBIRR')), '-', SUBSTRING(CAST(wr.id as TEXT), 1, 6))) as reference_number,
+          wr.status,
+          wr.rejection_reason,
+          NULL as receipt_image,
+          0.00 as agent_commission,
+          COALESCE(wr.reviewed_at, wr.created_at) as created_at,
+          wr.reviewed_at as resolved_at,
+          u.id as user_id,
+          u.full_name as user_name,
+          u.phone as user_phone,
+          NULL::uuid as agent_id,
+          'WD-ADMIN' as agent_code,
+          COALESCE(wr.reviewed_by_name, 'Withdrawal Admin') as agent_name,
+          NULL as agent_telebirr,
+          NULL as agent_cbe
+        FROM withdrawal_requests wr
+        JOIN users u ON wr.user_id = u.id
+        WHERE ${nonTestUserSql('u')}
 
         UNION ALL
 

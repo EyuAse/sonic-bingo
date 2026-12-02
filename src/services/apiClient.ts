@@ -903,7 +903,7 @@ export const apiClient = {
     },
 
     async getCashierLedger(params?: {
-      timeframe?: 'today' | 'week' | 'month' | 'all';
+      timeframe?: 'today' | 'yesterday' | 'week' | 'month' | 'all';
       rail?: string;
       status?: string;
       type?: string;
@@ -924,6 +924,18 @@ export const apiClient = {
       const data = await handleResponse<{
         success: boolean;
         stats: {
+          pendingAmount: number;
+          pendingCount: number;
+          pendingDepositsCount: number;
+          pendingWithdrawalsCount: number;
+          settledDepositsAmount: number;
+          settledDepositsCount: number;
+          settledWithdrawalsAmount: number;
+          settledWithdrawalsCount: number;
+          settledP2pWithdrawalsCount?: number;
+          settledDirectWithdrawalsCount?: number;
+          netCashierFlow: number;
+          rejectedOrdersCount: number;
           todayDepositsAmount: number;
           todayDepositsCount: number;
           todayDepositsCommission: number;

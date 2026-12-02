@@ -55,6 +55,18 @@ export interface CashierAuditItem {
 }
 
 interface CashierStats {
+  pendingAmount: number;
+  pendingCount: number;
+  pendingDepositsCount: number;
+  pendingWithdrawalsCount: number;
+  settledDepositsAmount: number;
+  settledDepositsCount: number;
+  settledWithdrawalsAmount: number;
+  settledWithdrawalsCount: number;
+  settledP2pWithdrawalsCount?: number;
+  settledDirectWithdrawalsCount?: number;
+  netCashierFlow: number;
+  rejectedOrdersCount: number;
   todayDepositsAmount: number;
   todayDepositsCount: number;
   todayDepositsCommission: number;
@@ -69,7 +81,7 @@ export const CashierDesk: React.FC = () => {
   const { showToast } = useApp();
 
   // Filters State
-  const [timeframe, setTimeframe] = useState<'today' | 'week' | 'month' | 'all'>('today');
+  const [timeframe, setTimeframe] = useState<'today' | 'yesterday' | 'week' | 'month' | 'all'>('today');
   const [statusFilter, setStatusFilter] = useState<'all' | 'approved' | 'pending' | 'rejected'>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'deposit' | 'withdrawal'>('all');
   const [railFilter, setRailFilter] = useState<'all' | 'Telebirr' | 'CBE' | 'M-Pesa'>('all');
@@ -80,6 +92,18 @@ export const CashierDesk: React.FC = () => {
   // Data & Loading State
   const [transactions, setTransactions] = useState<CashierAuditItem[]>([]);
   const [stats, setStats] = useState<CashierStats>({
+    pendingAmount: 0,
+    pendingCount: 0,
+    pendingDepositsCount: 0,
+    pendingWithdrawalsCount: 0,
+    settledDepositsAmount: 0,
+    settledDepositsCount: 0,
+    settledWithdrawalsAmount: 0,
+    settledWithdrawalsCount: 0,
+    settledP2pWithdrawalsCount: 0,
+    settledDirectWithdrawalsCount: 0,
+    netCashierFlow: 0,
+    rejectedOrdersCount: 0,
     todayDepositsAmount: 0,
     todayDepositsCount: 0,
     todayDepositsCommission: 0,
@@ -202,44 +226,72 @@ export const CashierDesk: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. Top 4 Stat Cards Grid (.g4) Matching Dashboard Overview */}
-      <div className="grid g4" style={{ marginBottom: '16px' }}>
-        {/* Card 1: Today's P2P Deposits (Dark Charcoal Gradient Card) */}
-        <div className="card d">
-          <div className="lab">Today's P2P Deposits</div>
-          <div className="val">ETB {fmt(stats.todayDepositsAmount)}</div>
-          <div className="tr">
-            <span className="up">{TRD} Live</span> {stats.todayDepositsCount} txns · +5% ({fmt(stats.todayDepositsCommission)} ETB) Comm
-          </div>
-        </div>
+      {/* 2. Top 4 Stat Cards Grid (.g4) Matching P2P Cashier Flow */}
+      {(() => {
+        const periodTitle =
+          timeframe === 'today'
+            ? "Today's"
+            : timeframe === 'yesterday'
+            ? "Yesterday's"
+            : timeframe === 'week'
+            ? '7-Day'
+            : timeframe === 'month'
+            ? '30-Day'
+            : 'All-Time';
+        const periodSuffix =
+          timeframe === 'today'
+            ? 'today'
+            : timeframe === 'yesterday'
+            ? 'yesterday'
+            : timeframe === 'week'
+            ? 'this week'
+            : timeframe === 'month'
+            ? 'this month'
+            : 'all time';
+        const isNetPositive = (stats.netCashierFlow ?? 0) >= 0;
 
-        {/* Card 2: Today's P2P Payouts */}
-        <div className="card">
-          <div className="lab">Today's P2P Payouts</div>
-          <div className="val">ETB {fmt(stats.todayWithdrawalsAmount)}</div>
-          <div className="tr">
-            <span className="up">{TRD} Settled</span> {stats.todayWithdrawalsCount} txns · +2% ({fmt(stats.todayWithdrawalsFee)} ETB) Fee
-          </div>
-        </div>
+        return (
+          <div className="grid g4" style={{ marginBottom: '16px' }}>
+            {/* Card 1: Pending Action Queue */}
+            <div className="card d">
+              <div className="lab">Pending Action Queue</div>
+              <div className="val">ETB {fmt(stats.pendingAmount)}</div>
+              <div className="tr">
+                <span className="up">{TRD} {stats.pendingCount} open</span> {stats.pendingDepositsCount} dep · {stats.pendingWithdrawalsCount} wd
+              </div>
+            </div>
 
-        {/* Card 3: Agent Float in Circulation */}
-        <div className="card">
-          <div className="lab">Agent Float in Circulation</div>
-          <div className="val">ETB {fmt(stats.agentFloatCirculation)}</div>
-          <div className="tr">
-            <span className="up">{TRD} Float</span> Active working liquidity
-          </div>
-        </div>
+            {/* Card 2: Settled Deposits */}
+            <div className="card">
+              <div className="lab">{periodTitle} Settled Deposits</div>
+              <div className="val">ETB {fmt(stats.settledDepositsAmount)}</div>
+              <div className="tr">
+                <span className="up">{TRD} Verified</span> {stats.settledDepositsCount} approved deposits
+              </div>
+            </div>
 
-        {/* Card 4: Agent Commissions Distributed */}
-        <div className="card">
-          <div className="lab">Agent Commissions Paid</div>
-          <div className="val">ETB {fmt(stats.totalCommissionDistributed)}</div>
-          <div className="tr">
-            <span className="up">{TRD} Rewards</span> Network distributed
+            {/* Card 3: Settled Payouts */}
+            <div className="card">
+              <div className="lab">{periodTitle} Settled Payouts</div>
+              <div className="val">ETB {fmt(stats.settledWithdrawalsAmount)}</div>
+              <div className="tr">
+                <span className="up">{TRD} Paid</span> {stats.settledWithdrawalsCount} completed ({stats.settledP2pWithdrawalsCount ?? 0} P2P · {stats.settledDirectWithdrawalsCount ?? 0} Direct)
+              </div>
+            </div>
+
+            {/* Card 4: Net Cashier Flow */}
+            <div className="card">
+              <div className="lab">{periodTitle} Net Cashier Flow</div>
+              <div className="val" style={{ color: isNetPositive ? '#047857' : '#dc2626' }}>
+                {isNetPositive ? '' : '-'}ETB {fmt(Math.abs(stats.netCashierFlow || 0))}
+              </div>
+              <div className="tr">
+                {stats.rejectedOrdersCount} rejected orders {periodSuffix}
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
+        );
+      })()}
 
       {/* 3. Multi-Dimensional Filter Ribbon Card (Search + Segment Tabs + Rail + Timeframe) */}
       <div className="card filter-ribbon-card" style={{ marginBottom: '16px', padding: '14px 16px' }}>
@@ -293,7 +345,7 @@ export const CashierDesk: React.FC = () => {
 
           {/* Timeframe Selector */}
           <div className="row" style={{ gap: '4px', background: 'var(--panel)', padding: '3px', borderRadius: '10px' }}>
-            {(['today', 'week', 'month', 'all'] as const).map(tf => (
+            {(['today', 'yesterday', 'week', 'month', 'all'] as const).map(tf => (
               <button
                 key={tf}
                 type="button"
@@ -314,7 +366,7 @@ export const CashierDesk: React.FC = () => {
                   textTransform: 'capitalize'
                 }}
               >
-                {tf === 'all' ? 'All Time' : tf === 'week' ? 'This Week' : tf === 'month' ? 'This Month' : 'Today'}
+                {tf === 'all' ? 'All Time' : tf === 'yesterday' ? 'Yesterday' : tf === 'week' ? 'Weekly (7D)' : tf === 'month' ? 'Monthly (30D)' : 'Today'}
               </button>
             ))}
           </div>
