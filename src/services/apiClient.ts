@@ -3495,6 +3495,60 @@ export const apiClient = {
       }
     },
 
+  // Aviator Crash Isolated Endpoints (Cloudflare -> Render safe)
+  aviator: {
+    async getFeatureFlag() {
+      const res = await fetch(`${API_BASE}/aviator/feature-flag`, {
+        headers: { ...getAuthHeader() }
+      });
+      return handleResponse<{
+        success: boolean;
+        visible: boolean;
+        playable: boolean;
+        status: string;
+        minBet?: number;
+        maxBet?: number;
+        maxPayoutPerTicket?: number;
+      }>(res);
+    },
+
+    async getState() {
+      const res = await fetch(`${API_BASE}/aviator/state`, {
+        headers: { ...getAuthHeader() }
+      });
+      return handleResponse<{ success: boolean; state: any }>(res);
+    },
+
+    async getHistory() {
+      const res = await fetch(`${API_BASE}/aviator/history`);
+      return handleResponse<{ success: boolean; history: any[] }>(res);
+    },
+
+    async getPreviousBets() {
+      const res = await fetch(`${API_BASE}/aviator/previous-bets`);
+      return handleResponse<{
+        success: boolean;
+        roundNumber: number | null;
+        crashPoint: number | null;
+        totalBetsCount: number;
+        totalWin: number;
+        bets: any[];
+      }>(res);
+    },
+
+    async getMyBets(limit: number = 10, offset: number = 0) {
+      const res = await fetch(`${API_BASE}/aviator/my-bets?limit=${limit}&offset=${offset}`, {
+        headers: { ...getAuthHeader() }
+      });
+      return handleResponse<{ success: boolean; bets: any[]; hasMore?: boolean }>(res);
+    },
+
+    async getTopBets(metric: 'x' | 'win' | 'rounds' = 'x', period: 'day' | 'month' | 'year' = 'day') {
+      const res = await fetch(`${API_BASE}/aviator/top-bets?metric=${encodeURIComponent(metric)}&period=${encodeURIComponent(period)}`);
+      return handleResponse<{ success: boolean; rows: any[] }>(res);
+    }
+  },
+
   // Public Affiliate Invite Validation & Registration (Milestone 2)
   affiliatesPublic: {
     async validateInvite(token: string) {

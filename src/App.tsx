@@ -24,6 +24,29 @@ import { HistoryPage } from './pages/HistoryPage.tsx';
 import { ProfilePage } from './pages/ProfilePage.tsx';
 import { BingoPage } from './pages/BingoPage.tsx';
 import { KenoPage } from './pages/KenoPage.tsx';
+import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
+
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+  chunkKey: string
+): React.LazyExoticComponent<T> {
+  return React.lazy(async () => {
+    const reloadFlag = `sonic_lazy_reload_${chunkKey}`;
+    try {
+      const mod = await factory();
+      if (typeof window !== 'undefined') sessionStorage.removeItem(reloadFlag);
+      return mod;
+    } catch (err) {
+      if (typeof window !== 'undefined' && !sessionStorage.getItem(reloadFlag)) {
+        sessionStorage.setItem(reloadFlag, '1');
+        window.location.reload();
+      }
+      throw err;
+    }
+  });
+}
+
+const AviatorPage = lazyWithRetry(() => import('./pages/AviatorPage.tsx'), 'aviator');
 import { AffiliatePage } from './pages/AffiliatePage.tsx';
 import { telegramService } from './services/telegramService.ts';
 import { AccountInfoPage } from './pages/AccountInfoPage.tsx';
@@ -73,6 +96,16 @@ export const App: React.FC = () => {
         switchPage('keno');
         return;
       }
+      if (gameParam === 'aviator' || refCandidate.toLowerCase() === 'aviator') {
+        apiClient.aviator
+          .getFeatureFlag()
+          .then((res) => {
+            if (res?.playable) {
+              switchPage('aviator');
+            }
+          })
+          .catch(() => {});
+      }
       switchPage('games');
     }
   }, [isAuthenticated, currentPage, switchPage]);
@@ -95,7 +128,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (concurrentSessionNotice && currentPage !== 'landing' && currentPage !== 'login') {
       switchPage('landing');
-    } else if (!isAuthenticated && (currentPage === 'bingo' || currentPage === 'keno' || currentPage === 'wallet' || currentPage === 'deposit' || currentPage === 'withdraw')) {
+    } else if (!isAuthenticated && (currentPage === 'bingo' || currentPage === 'keno' || currentPage === 'aviator' || currentPage === 'wallet' || currentPage === 'deposit' || currentPage === 'withdraw')) {
       switchPage('landing');
     }
   }, [concurrentSessionNotice, isAuthenticated, currentPage, switchPage]);
@@ -224,11 +257,11 @@ export const App: React.FC = () => {
     currentPage === 'deposit' ||
     currentPage === 'withdraw';
 
-  const isDedicatedGamePage = currentPage === 'bingo' || currentPage === 'keno';
+  const isDedicatedGamePage = currentPage === 'bingo' || currentPage === 'keno' || currentPage === 'aviator';
   const isDesktop = telegramService.isDesktopPlatform();
 
   return (
-    <div className={`app-container${isDedicatedGamePage ? ' dedicated-game-view' : ''}${currentPage === 'keno' ? ' is-keno-view' : ''}${isDesktop ? ' is-desktop-platform' : ''}`}>
+    <div className={`app-container${isDedicatedGamePage ? ' dedicated-game-view' : ''}${currentPage === 'keno' ? ' is-keno-view' : ''}${currentPage === 'aviator' ? ' is-aviator-view' : ''}${isDesktop ? ' is-desktop-platform' : ''}`}>
       {/* Balance Bar for all main game & user views (Hidden on Wallet, Deposit, Withdraw to avoid duplicate balance card) */}
       {!isStandalonePage && !isSubpage && !isDedicatedGamePage && currentPage !== 'wallet' && <BalanceBar />}
       {(currentPage === 'wallet' || currentPage === 'deposit' || currentPage === 'withdraw') && (
@@ -247,6 +280,30 @@ export const App: React.FC = () => {
       {currentPage === 'profile' && <ProfilePage />}
       {currentPage === 'bingo' && <BingoPage />}
       {currentPage === 'keno' && <KenoPage onBackToLobby={() => switchPage('games')} />}
+      {currentPage === 'aviator' && (
+        <ErrorBoundary componentName="AviatorPage">
+          <React.Suspense
+            fallback={
+              <div
+                style={{
+                  minHeight: '100dvh',
+                  background: '#000000',
+                  color: '#ffffff',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  fontSize: 14,
+                  fontWeight: 600
+                }}
+              >
+                Loading Aviator...
+              </div>
+            }
+          >
+            <AviatorPage onBackToLobby={() => switchPage('games')} />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
       {currentPage === 'affiliate' && <AffiliatePage />}
       {currentPage === 'account-info' && <AccountInfoPage />}
       {currentPage === 'help' && <HelpCenterPage />}

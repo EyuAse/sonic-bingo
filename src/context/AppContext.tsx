@@ -12,6 +12,7 @@ export type PageId =
   | 'profile'
   | 'bingo'
   | 'keno'
+  | 'aviator'
   | 'affiliate'
   | 'account-info'
   | 'help'
