@@ -1978,48 +1978,71 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
     lastDaubClickTimeRef.current[clickKey] = now;
 
-    const targetData = cartelaIdx === 0 ? cartela1Data : cartelaIdx === 1 ? cartela2Data : cartelaIdx === 2 ? cartela3Data : cartela4Data;
-    const setTargetData = cartelaIdx === 0 ? setCartela1Data : cartelaIdx === 1 ? setCartela2Data : cartelaIdx === 2 ? setCartela3Data : setCartela4Data;
-    const cell = targetData[cellIdx];
-    const cartelaId = selectedCartelaIds[cartelaIdx];
+    const cardSlots = [
+      { data: cartela1Data, setData: setCartela1Data },
+      { data: cartela2Data, setData: setCartela2Data },
+      { data: cartela3Data, setData: setCartela3Data },
+      { data: cartela4Data, setData: setCartela4Data }
+    ];
 
+    const targetSlot = cardSlots[cartelaIdx];
+    if (!targetSlot) return;
+    const cell = targetSlot.data[cellIdx];
     if (!cell || cell.isFree) return;
 
-    if (cell.marked) {
-      if (cartelaId && manualDaubedCellsRef.current[cartelaId]) {
-        manualDaubedCellsRef.current[cartelaId].delete(cellIdx);
-      }
-      saveManualMarks(roundNumberRef.current);
-      const newCells = [...targetData];
-      newCells[cellIdx] = { ...cell, marked: false };
-      setTargetData(newCells);
-    } else {
-      if (calledNumbers.includes(cell.val as number)) {
-        if (cartelaId) {
-          if (!manualDaubedCellsRef.current[cartelaId]) {
-            manualDaubedCellsRef.current[cartelaId] = new Set();
-          }
-          manualDaubedCellsRef.current[cartelaId].add(cellIdx);
-        }
-        saveManualMarks(roundNumberRef.current);
-        const newCells = [...targetData];
-        newCells[cellIdx] = { ...cell, marked: true };
-        setTargetData(newCells);
-        soundEngine.playDaub();
+    const targetVal = cell.val;
+    const shouldMark = !cell.marked;
 
-        // In manual mode, completing a line does NOT auto-claim: player must click the in-game BINGO button!
-        const winLine = checkWinningPatterns(newCells);
-        if (winLine && winLine.length > 0) {
-          const isCurrentBall = typeof cell.val === 'number' && cell.val === currentCall?.num;
-          if (isCurrentBall) {
-            console.log(`🎉 [ManualDaub] Winning line completed on Cartela #${selectedCartelaIds[cartelaIdx]} on active ball! Ready for manual claim via BINGO button.`);
-          } else {
-            console.log(`⚠️ [ManualDaub] Pattern marked on Cartela #${selectedCartelaIds[cartelaIdx]} for a past number.`);
+    if (shouldMark && !calledNumbers.includes(targetVal as number)) {
+      showToast(`⚠️ ${cell.colLetter}-${cell.val} has not been called yet!`);
+      return;
+    }
+
+    cardSlots.forEach((slot, idx) => {
+      const cId = selectedCartelaIds[idx];
+      if (!cId || !slot.data || slot.data.length === 0) return;
+
+      let changed = false;
+      const nextCells = slot.data.map((c, cIdx) => {
+        if (c.isFree || c.val !== targetVal) return c;
+        if (shouldMark && !c.marked) {
+          if (!manualDaubedCellsRef.current[cId]) {
+            manualDaubedCellsRef.current[cId] = new Set();
+          }
+          manualDaubedCellsRef.current[cId].add(cIdx);
+          changed = true;
+          return { ...c, marked: true };
+        }
+        if (!shouldMark && c.marked) {
+          if (manualDaubedCellsRef.current[cId]) {
+            manualDaubedCellsRef.current[cId].delete(cIdx);
+          }
+          changed = true;
+          return { ...c, marked: false };
+        }
+        return c;
+      });
+
+      if (changed) {
+        slot.setData(nextCells);
+        if (shouldMark) {
+          // In manual mode, completing a line does NOT auto-claim: player must click the in-game BINGO button!
+          const winLine = checkWinningPatterns(nextCells);
+          if (winLine && winLine.length > 0) {
+            const isCurrentBall = typeof targetVal === 'number' && targetVal === currentCall?.num;
+            if (isCurrentBall) {
+              console.log(`🎉 [ManualDaub] Winning line completed on Cartela #${cId} on active ball! Ready for manual claim via BINGO button.`);
+            } else {
+              console.log(`⚠️ [ManualDaub] Pattern marked on Cartela #${cId} for a past number.`);
+            }
           }
         }
-      } else {
-        showToast(`⚠️ ${cell.colLetter}-${cell.val} has not been called yet!`);
       }
+    });
+
+    saveManualMarks(roundNumberRef.current);
+    if (shouldMark) {
+      soundEngine.playDaub();
     }
   };
 
