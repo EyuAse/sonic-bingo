@@ -429,7 +429,7 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
     const conditions: string[] = [`g.created_at >= $1`, `g.created_at <= $2`];
     const params: any[] = [startIso, endIso];
 
-    if (gameFilter === 'bingo' || gameFilter === 'keno') {
+    if (gameFilter === 'bingo' || gameFilter === 'keno' || gameFilter === 'aviator') {
       params.push(gameFilter);
       conditions.push(`g.game_type = $${params.length}`);
     }
@@ -501,6 +501,33 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
           (${realPlayerSql('u')}) as is_real_player
         FROM keno_tickets kt
         LEFT JOIN users u ON kt.user_id = u.id
+
+        UNION ALL
+
+        SELECT
+          ab.id::text as id,
+          'aviator'::text as game_type,
+          ab.round_number,
+          CONCAT('Slot #', ab.slot_index + 1) as channel,
+          CASE
+            WHEN ab.status = 'cashed_out' AND ab.cashout_multiplier IS NOT NULL THEN CONCAT(ab.cashout_multiplier, 'x cashout')
+            WHEN ab.auto_cashout IS NOT NULL THEN CONCAT('Auto @', ab.auto_cashout, 'x')
+            ELSE 'Manual Cashout'
+          END as detail,
+          ab.bet_amount,
+          COALESCE(ab.real_deducted, ab.bet_amount) as cash_amount,
+          COALESCE(ab.bonus_deducted, 0) as bonus_amount,
+          COALESCE(ab.payout_amount, 0) as payout_amount,
+          CASE WHEN ab.status = 'cashed_out' AND ab.is_bonus = FALSE THEN COALESCE(ab.payout_amount, 0) ELSE 0.00 END as cash_payout_amount,
+          CASE WHEN ab.status = 'cashed_out' THEN 'won' ELSE ab.status END as status,
+          ab.created_at,
+          u.full_name as player_name,
+          u.phone as player_phone,
+          COALESCE(u.is_test_account, FALSE) as is_test_account,
+          COALESCE(u.is_bot, FALSE) as is_bot,
+          (${realPlayerSql('u')}) as is_real_player
+        FROM aviator_bets ab
+        LEFT JOIN users u ON ab.user_id = u.id
       )
     `;
 
@@ -511,6 +538,7 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
            COUNT(*) as total_count,
            COUNT(*) FILTER (WHERE g.game_type = 'bingo') as bingo_count,
            COUNT(*) FILTER (WHERE g.game_type = 'keno') as keno_count,
+           COUNT(*) FILTER (WHERE g.game_type = 'aviator') as aviator_count,
            COALESCE(SUM(g.cash_amount) FILTER (WHERE g.status NOT IN ('cancelled', 'refunded')), 0) as total_wagered,
            COALESCE(SUM(g.bonus_amount) FILTER (WHERE g.status NOT IN ('cancelled', 'refunded')), 0) as bonus_wagered,
            COALESCE(SUM(g.cash_payout_amount), 0) as total_payout
@@ -551,6 +579,7 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
         totalTickets: totalCount,
         bingoCount: parseInt(agg.bingo_count || '0', 10),
         kenoCount: parseInt(agg.keno_count || '0', 10),
+        aviatorCount: parseInt(agg.aviator_count || '0', 10),
         totalWagered,
         bonusWagered,
         totalPayout,
@@ -558,7 +587,7 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
       },
       items: rowsRes.rows.map(r => ({
         id: r.id,
-        gameType: r.game_type as 'bingo' | 'keno',
+        gameType: r.game_type as 'bingo' | 'keno' | 'aviator',
         roundNumber: parseInt(r.round_number || '0', 10),
         channel: r.channel || '—',
         detail: r.detail || '—',

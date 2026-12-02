@@ -4,7 +4,7 @@ import { useApp } from '../../context/AppContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
 
 type PeriodType = 'today' | 'yesterday' | 'week' | 'month' | 'all';
-type GameFilter = 'all' | 'bingo' | 'keno';
+type GameFilter = 'all' | 'bingo' | 'keno' | 'aviator';
 
 const fmtETB = (n: number) =>
   Number(n || 0).toLocaleString('en-US', {
@@ -92,7 +92,7 @@ export const AllGamesHistoryDesk: React.FC = () => {
           </button>
         )}
         <h1>All Games History</h1>
-        <span className="pillbox">Bingo + Fast Keno Unified Ledger</span>
+        <span className="pillbox">Bingo + Fast Keno + Aviator Unified Ledger</span>
 
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <div className="tabs" style={{ margin: 0 }}>
@@ -129,7 +129,7 @@ export const AllGamesHistoryDesk: React.FC = () => {
             {isProfit ? '+' : '-'}ETB {fmtETB(Math.abs(houseProfit))}
           </div>
           <div className="tr">
-            <span className={isProfit ? 'up' : 'dn'}>Bingo + Keno net margin</span>
+            <span className={isProfit ? 'up' : 'dn'}>Bingo + Keno + Aviator net margin</span>
           </div>
         </div>
 
@@ -148,9 +148,9 @@ export const AllGamesHistoryDesk: React.FC = () => {
         <div className="card">
           <div className="lab">Game Breakdown</div>
           <div className="val" style={{ fontSize: '20px' }}>
-            {fmtInt(kpis?.bingoCount || 0)} B · {fmtInt(kpis?.kenoCount || 0)} K
+            {fmtInt(kpis?.bingoCount || 0)} B · {fmtInt(kpis?.kenoCount || 0)} K · {fmtInt(kpis?.aviatorCount || 0)} A
           </div>
-          <div className="tr">Bingo cartelas vs Keno tickets</div>
+          <div className="tr">Bingo cartelas vs Keno tickets vs Aviator</div>
         </div>
       </div>
 
@@ -162,7 +162,8 @@ export const AllGamesHistoryDesk: React.FC = () => {
               [
                 ['all', 'All Games'],
                 ['bingo', 'Bingo'],
-                ['keno', 'Fast Keno']
+                ['keno', 'Fast Keno'],
+                ['aviator', '✈️ Aviator']
               ] as Array<[GameFilter, string]>
             ).map(([gKey, gLabel]) => (
               <button
@@ -249,7 +250,7 @@ export const AllGamesHistoryDesk: React.FC = () => {
               ) : items.length === 0 ? (
                 <tr>
                   <td colSpan={9} style={{ textAlign: 'center', padding: '22px', color: 'var(--mute)' }}>
-                    No Bingo or Keno tickets match these filters.
+                    No Bingo, Keno, or Aviator bets match these filters.
                   </td>
                 </tr>
               ) : (
@@ -260,11 +261,21 @@ export const AllGamesHistoryDesk: React.FC = () => {
                         className="pillbox"
                         style={{
                           fontSize: '11px',
-                          background: item.gameType === 'bingo' ? '#fee2e2' : '#dcfce7',
-                          color: item.gameType === 'bingo' ? '#991b1b' : '#166534'
+                          background:
+                            item.gameType === 'bingo'
+                              ? '#fee2e2'
+                              : item.gameType === 'keno'
+                                ? '#dcfce7'
+                                : '#f3e8ff',
+                          color:
+                            item.gameType === 'bingo'
+                              ? '#991b1b'
+                              : item.gameType === 'keno'
+                                ? '#166534'
+                                : '#6b21a8'
                         }}
                       >
-                        {item.gameType === 'bingo' ? 'BINGO' : 'KENO'}
+                        {item.gameType === 'bingo' ? 'BINGO' : item.gameType === 'keno' ? 'KENO' : 'AVIATOR'}
                       </span>
                     </td>
                     <td><b>#{item.roundNumber}</b></td>

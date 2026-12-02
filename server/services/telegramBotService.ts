@@ -1180,6 +1180,66 @@ export class TelegramBotService {
   }
 
   /**
+   * 1-Click Live Aviator Spotlight Post (Admin Telegram Bot Desk)
+   */
+  public async postAviatorSpotlight(params: {
+    targetType?: 'channel' | 'all_users' | 'test';
+    targetId?: string;
+    pinMessage?: boolean;
+  }) {
+    const cfg = await this.getConfig();
+    const meRes = await this.getMe();
+    const botUser = meRes.result?.username || 'sonicbingobot';
+    const aviatorUrl = `https://t.me/${botUser}/play?startapp=aviator`;
+
+    let latestRound = 0;
+    let latestCrash = 0;
+    let peakCrash = 0;
+
+    try {
+      const [latestRes, peakRes] = await Promise.all([
+        query(
+          `SELECT round_number, crash_point FROM aviator_rounds WHERE status = 'crashed' ORDER BY crashed_at DESC LIMIT 1`
+        ),
+        query(
+          `SELECT COALESCE(MAX(crash_point), 0) as max_crash FROM aviator_rounds WHERE status = 'crashed' AND crashed_at >= NOW() - INTERVAL '24 hours'`
+        )
+      ]);
+      if (latestRes.rows.length > 0) {
+        latestRound = parseInt(latestRes.rows[0].round_number || '0', 10);
+        latestCrash = parseFloat(latestRes.rows[0].crash_point || '0');
+      }
+      peakCrash = parseFloat(peakRes.rows[0]?.max_crash || '0');
+    } catch {}
+
+    const roundLine = latestRound > 0 ? `🎲 <b>Latest Flight:</b> Round #${latestRound} (${latestCrash.toFixed(2)}x)\n` : '';
+    const peakLine = peakCrash >= 2 ? `🚀 <b>24h Peak Flight:</b> <b>${peakCrash.toFixed(2)}x</b> Multiplier!\n` : '';
+    const photoUrl = cfg.webAppUrl && cfg.webAppUrl.startsWith('https://')
+      ? `${cfg.webAppUrl.replace(/\/$/, '')}/assets/images/aviator.png`
+      : undefined;
+
+    const messageText =
+      `✈️ <b>SONIC AVIATOR — LIVE CRASH ARENA</b> 🚀🔥\n\n` +
+      `Place dual bets from <b>1 ETB</b>, watch the multiplier climb in real time, and <b>Cash Out before the plane flies away!</b>\n\n` +
+      roundLine +
+      peakLine +
+      `🔐 <b>100% Provably Fair</b> · Auto-Bet &amp; Auto-Cashout Ready\n` +
+      `⚡ <b>Instant Telebirr &amp; CBE Cashouts</b>\n\n` +
+      `👑 Tap below to board the next flight now! 👇`;
+
+    return this.broadcast({
+      title: `✈️ Aviator Live Spotlight${latestRound > 0 ? ` #${latestRound}` : ''}`,
+      messageText,
+      photoUrl,
+      buttonText: '✈️ Fly Aviator Now',
+      buttonUrl: aviatorUrl,
+      targetType: params.targetType || 'channel',
+      targetId: params.targetId || cfg.channelId,
+      pinMessage: Boolean(params.pinMessage)
+    });
+  }
+
+  /**
    * Inbound Telegram Webhook update handler (/start, /play, /help)
    */
   public async handleWebhookUpdate(update: any): Promise<boolean> {

@@ -31,6 +31,7 @@ import kenoRouter from './routes/keno.ts';
 import { aviatorEngine } from './game/AviatorGameEngine.ts';
 import { setupAviatorSockets } from './sockets/aviatorSocket.ts';
 import aviatorRouter from './routes/aviator.ts';
+import { adminAviatorRouter } from './routes/admin_aviator.ts';
 import { telegramBotService } from './services/telegramBotService.ts';
 import { registerAffiliateEventObserver } from './services/affiliateEventObserver.ts';
 
@@ -328,6 +329,7 @@ app.use('/api/wallet/agents', agentDiscoveryLimiter);
 app.use('/api/wallet', walletLimiter, walletRouter);
 app.use('/api/agent', agentRouter);
 app.use('/api/admin/jackpots', adminJackpotsRouter);
+app.use('/api/admin/aviator', adminAviatorRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/admin/agent-recharges', adminRechargesRouter);
 app.use('/api/admin/agent-payouts', adminPayoutsRouter);

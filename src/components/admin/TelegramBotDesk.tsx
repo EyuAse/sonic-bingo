@@ -18,6 +18,8 @@ interface BotStatus {
     channelId: string;
     autoPostMegaWins: boolean;
     megaWinThreshold: number;
+    autoPostAviatorWins?: boolean;
+    aviatorWinThreshold?: number;
   };
   metrics: {
     totalTelegramUsers: number;
@@ -76,10 +78,14 @@ export const TelegramBotDesk: React.FC = () => {
     'ይጫወቱ እና ያሸንፉ! (Play and win!)'
   );
   const [btnText, setBtnText] = useState<string>('🎮 Play Bingo Now');
-  const [targetGame, setTargetGame] = useState<'bingo' | 'keno'>('bingo');
+  const [targetGame, setTargetGame] = useState<'bingo' | 'keno' | 'aviator'>('bingo');
   const [btnUrl, setBtnUrl] = useState<string>('https://t.me/SonicGameOfficialBot/play');
   const [channelInput, setChannelInput] = useState<string>('@SonicGameEthiopia');
   const [pinPost, setPinPost] = useState<boolean>(true);
+  const [autoPostAviatorWins, setAutoPostAviatorWins] = useState<boolean>(true);
+  const [aviatorWinThreshold, setAviatorWinThreshold] = useState<string>('500');
+  const [isSavingBotSettings, setIsSavingBotSettings] = useState<boolean>(false);
+  const [isPostingAviatorSpotlight, setIsPostingAviatorSpotlight] = useState<boolean>(false);
 
   // Welcome Message State
   const [welcomeGreeting, setWelcomeGreeting] = useState<string>(
@@ -193,6 +199,22 @@ export const TelegramBotDesk: React.FC = () => {
         'አሁኑኑ ቁጥሮችዎን ይምረጡ! 👇',
       btn: '🎯 Pick Keno Numbers',
       game: 'keno' as const
+    },
+    {
+      id: 'aviator_1000x',
+      icon: '✈️',
+      name: 'Aviator Live 1,000x',
+      sub: 'Crash Multiplier · Amharic & English',
+      title: '✈️ Sonic Aviator — Cash Out Before Takeoff up to 1,000x!',
+      banner: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/aviator.png',
+      caption:
+        '✈️ <b>አቪዬተር (Sonic Aviator) — በየ 6 ሰከንዱ አዲስ በረራ!</b> 🚀💰\n\n' +
+        '🎯 ከ <b>1 ETB</b> ጀምሮ Dual Bet ይጫወቱ\n' +
+        '📈 መባዣው ከፍ ሲል ከመብረሩ በፊት <b>Cash Out</b> ያድርጉ!\n' +
+        '💳 ቅጽበታዊ ክፍያ በቴሌብር እና በሲቢኢ ብር\n\n' +
+        '<b>Board the next flight now!</b> 👇',
+      btn: '✈️ Fly Aviator Now',
+      game: 'aviator' as const
     }
   ];
 
@@ -232,6 +254,12 @@ export const TelegramBotDesk: React.FC = () => {
           setStatus(sData);
           if (sData.config?.channelId) {
             setChannelInput(sData.config.channelId);
+          }
+          if (typeof sData.config?.autoPostAviatorWins === 'boolean') {
+            setAutoPostAviatorWins(sData.config.autoPostAviatorWins);
+          }
+          if (typeof sData.config?.aviatorWinThreshold === 'number') {
+            setAviatorWinThreshold(String(sData.config.aviatorWinThreshold));
           }
           if (sData.bot?.username) {
             setBtnUrl(`https://t.me/${sData.bot.username}/play`);
@@ -299,7 +327,9 @@ export const TelegramBotDesk: React.FC = () => {
 
   // Apply Pre-built Template
   const handleApplyTemplate = (tpl: typeof TEMPLATES[0]) => {
-    const gameTarget: 'bingo' | 'keno' = (tpl as any).game === 'keno' ? 'keno' : 'bingo';
+    const rawGame = (tpl as any).game;
+    const gameTarget: 'bingo' | 'keno' | 'aviator' =
+      rawGame === 'keno' ? 'keno' : rawGame === 'aviator' ? 'aviator' : 'bingo';
     setTargetGame(gameTarget);
     setCampaignTitle(tpl.title);
     setCaption(tpl.caption);
@@ -309,9 +339,67 @@ export const TelegramBotDesk: React.FC = () => {
     setBtnUrl(
       gameTarget === 'keno'
         ? `https://t.me/${handle}?startapp=keno`
-        : `https://t.me/${handle}/play`
+        : gameTarget === 'aviator'
+          ? `https://t.me/${handle}?startapp=aviator`
+          : `https://t.me/${handle}/play`
     );
     showToast(`✨ Loaded template: ${tpl.name}`);
+  };
+
+  // 1-Click Live Aviator Spotlight
+  const handlePostAviatorSpotlight = async () => {
+    setIsPostingAviatorSpotlight(true);
+    try {
+      const targetType = targetDest === 'channel' ? 'channel' : targetDest === 'test' ? 'test' : 'all_users';
+      const res = await apiFetch('/admin/telegram/aviator-spotlight', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetType,
+          targetId: targetDest === 'channel' ? channelInput.trim() : undefined,
+          pinMessage: pinPost && targetDest === 'channel'
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast(`✈️ ${data.message || 'Live Aviator Spotlight posted!'}`);
+        loadData();
+      } else {
+        showToast(`❌ ${data.error || data.message || 'Failed to post Aviator spotlight'}`);
+      }
+    } catch {
+      showToast('❌ Network error posting Aviator spotlight');
+    } finally {
+      setIsPostingAviatorSpotlight(false);
+    }
+  };
+
+  // Save Telegram Bot Config (including Aviator auto-post settings)
+  const handleSaveTelegramConfig = async () => {
+    setIsSavingBotSettings(true);
+    try {
+      const thresholdNum = Number(aviatorWinThreshold);
+      const res = await apiFetch('/admin/telegram/configure', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channelId: channelInput.trim(),
+          autoPostAviatorWins,
+          aviatorWinThreshold: Number.isFinite(thresholdNum) && thresholdNum > 0 ? thresholdNum : 500
+        })
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast('✅ Telegram & Aviator auto-post settings saved!');
+        loadData();
+      } else {
+        showToast(`❌ ${data.error || 'Failed to save settings'}`);
+      }
+    } catch {
+      showToast('❌ Error saving Telegram settings');
+    } finally {
+      setIsSavingBotSettings(false);
+    }
   };
 
   // Test Channel Connection
@@ -653,6 +741,7 @@ export const TelegramBotDesk: React.FC = () => {
             {TEMPLATES.map((tpl) => {
               const isSelected = campaignTitle === tpl.title;
               const isKenoTpl = (tpl as any).game === 'keno';
+              const isAviatorTpl = (tpl as any).game === 'aviator';
               return (
                 <button
                   key={tpl.id}
@@ -670,11 +759,15 @@ export const TelegramBotDesk: React.FC = () => {
                           fontWeight: 700,
                           padding: '1px 6px',
                           borderRadius: '999px',
-                          background: isKenoTpl ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.14)',
-                          color: isKenoTpl ? '#b45309' : '#047857'
+                          background: isKenoTpl
+                            ? 'rgba(245, 158, 11, 0.16)'
+                            : isAviatorTpl
+                              ? 'rgba(147, 51, 234, 0.14)'
+                              : 'rgba(16, 185, 129, 0.14)',
+                          color: isKenoTpl ? '#b45309' : isAviatorTpl ? '#6b21a8' : '#047857'
                         }}
                       >
-                        {isKenoTpl ? 'KENO' : 'BINGO'}
+                        {isKenoTpl ? 'KENO' : isAviatorTpl ? 'AVIATOR' : 'BINGO'}
                       </span>
                     </b>
                     <small>{tpl.sub}</small>
@@ -818,6 +911,7 @@ export const TelegramBotDesk: React.FC = () => {
                     { label: '🎮 Bingo Hero', url: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/sonic-hero-75-vip.jpg' },
                     { label: '⚡ Keno Hero', url: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/fast-keno-hero-exact.png' },
                     { label: '🎯 Keno Tile', url: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/lobby-keno-20-80-tile.jpg' },
+                    { label: '✈️ Aviator', url: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/aviator.png' },
                     { label: 'Clear', url: '' }
                   ].map((preset) => (
                     <button
@@ -869,8 +963,8 @@ export const TelegramBotDesk: React.FC = () => {
               {/* Button Settings */}
               <div className="tg-sec">
                 <h4>Button</h4>
-                <p>Opens the Mini App when tapped (choose Bingo Lobby or Fast Keno).</p>
-                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                <p>Opens the Mini App when tapped (choose Bingo Lobby, Fast Keno, or Aviator).</p>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '10px' }}>
                   <button
                     type="button"
                     className={`tg-b ${targetGame === 'bingo' ? 'pri' : 'sec'}`}
@@ -894,6 +988,18 @@ export const TelegramBotDesk: React.FC = () => {
                     }}
                   >
                     ⚡ Fast Keno (20/80)
+                  </button>
+                  <button
+                    type="button"
+                    className={`tg-b ${targetGame === 'aviator' ? 'pri' : 'sec'}`}
+                    style={{ padding: '6px 12px', fontSize: '12px' }}
+                    onClick={() => {
+                      setTargetGame('aviator');
+                      const handle = status?.bot?.username || 'SonicGameOfficialBot';
+                      setBtnUrl(`https://t.me/${handle}?startapp=aviator`);
+                    }}
+                  >
+                    ✈️ Aviator Crash
                   </button>
                 </div>
                 <div className="tg-2c">
@@ -934,23 +1040,33 @@ export const TelegramBotDesk: React.FC = () => {
                   <span />
                 )}
 
-                <button
-                  type="button"
-                  className="tg-pub"
-                  onClick={handlePublish}
-                  disabled={isPublishing}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M21 4L3 11l6 2 2 6 3-4 4 3z" />
-                  </svg>
-                  {isPublishing
-                    ? 'Publishing...'
-                    : targetDest === 'bot'
-                    ? 'Publish to all players'
-                    : targetDest === 'test'
-                    ? 'Send test to me'
-                    : 'Publish to channel'}
-                </button>
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="tg-b sec"
+                    onClick={() => void handlePostAviatorSpotlight()}
+                    disabled={isPostingAviatorSpotlight}
+                  >
+                    {isPostingAviatorSpotlight ? 'Posting Aviator...' : '✈️ 1-Click Aviator Spotlight'}
+                  </button>
+                  <button
+                    type="button"
+                    className="tg-pub"
+                    onClick={handlePublish}
+                    disabled={isPublishing}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      <path d="M21 4L3 11l6 2 2 6 3-4 4 3z" />
+                    </svg>
+                    {isPublishing
+                      ? 'Publishing...'
+                      : targetDest === 'bot'
+                      ? 'Publish to all players'
+                      : targetDest === 'test'
+                      ? 'Send test to me'
+                      : 'Publish to channel'}
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -996,11 +1112,13 @@ export const TelegramBotDesk: React.FC = () => {
                   </div>
 
                   {/* Inline WebApp Button */}
-                  <div className="tg-ib">{btnText || (targetGame === 'keno' ? '⚡ Play Fast Keno Now' : '🎮 Play Bingo Now')}</div>
+                  <div className="tg-ib">
+                    {btnText || (targetGame === 'keno' ? '⚡ Play Fast Keno Now' : targetGame === 'aviator' ? '✈️ Fly Aviator Now' : '🎮 Play Bingo Now')}
+                  </div>
                 </div>
               </div>
               <div className="tr" style={{ textAlign: 'center', marginTop: '10px', color: 'var(--mute)', fontSize: '12px' }}>
-                Live preview in Telegram · Opens: <b>{targetGame === 'keno' ? '⚡ Fast Keno (20/80)' : '🎮 Bingo Lobby'}</b>
+                Live preview in Telegram · Opens: <b>{targetGame === 'keno' ? '⚡ Fast Keno (20/80)' : targetGame === 'aviator' ? '✈️ Aviator Crash' : '🎮 Bingo Lobby'}</b>
                 {btnUrl ? <div style={{ fontSize: '11px', opacity: 0.85, wordBreak: 'break-all', marginTop: '2px' }}>{btnUrl}</div> : null}
               </div>
             </div>
@@ -1146,6 +1264,35 @@ export const TelegramBotDesk: React.FC = () => {
                   value={channelInput}
                   onChange={(e) => setChannelInput(e.target.value)}
                 />
+              </div>
+            </div>
+            <div className="tg-2c" style={{ marginTop: '12px', alignItems: 'end' }}>
+              <div>
+                <label style={{ marginTop: 0 }}>Aviator Big-Win Auto-Post Threshold (ETB)</label>
+                <input
+                  type="number"
+                  min={10}
+                  value={aviatorWinThreshold}
+                  onChange={(e) => setAviatorWinThreshold(e.target.value)}
+                />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', paddingBottom: '6px' }}>
+                <label className="tg-pin" style={{ margin: 0 }}>
+                  <input
+                    type="checkbox"
+                    checked={autoPostAviatorWins}
+                    onChange={(e) => setAutoPostAviatorWins(e.target.checked)}
+                  />
+                  ✈️ Auto-post Aviator Big Wins (?startapp=aviator)
+                </label>
+                <button
+                  type="button"
+                  className="tg-btn k"
+                  onClick={() => void handleSaveTelegramConfig()}
+                  disabled={isSavingBotSettings}
+                >
+                  {isSavingBotSettings ? 'Saving...' : 'Save Settings'}
+                </button>
               </div>
             </div>
           </div>

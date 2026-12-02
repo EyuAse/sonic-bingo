@@ -2082,13 +2082,14 @@ export const apiClient = {
           totalTickets: number;
           bingoCount: number;
           kenoCount: number;
+          aviatorCount: number;
           totalWagered: number;
           totalPayout: number;
           houseProfit: number;
         };
         items: Array<{
           id: string;
-          gameType: 'bingo' | 'keno';
+          gameType: 'bingo' | 'keno' | 'aviator';
           roundNumber: number;
           channel: string;
           detail: string;
@@ -2206,6 +2207,68 @@ export const apiClient = {
         success: boolean;
         snapshot: any;
       }>(res);
+    },
+
+    // --- Aviator Crash Admin Backoffice ---
+    async getAviatorOverview(period: string = 'today') {
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/aviator/overview?period=${encodeURIComponent(period)}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{ success: boolean; snapshot: any; featureFlag: any; kpis: any; recentRounds: any[] }>(res);
+    },
+
+    async getAviatorRounds(params: { page?: number; limit?: number; search?: string }) {
+      const q = new URLSearchParams();
+      if (params.page) q.set('page', String(params.page));
+      if (params.limit) q.set('limit', String(params.limit));
+      if (params.search) q.set('search', params.search);
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/aviator/rounds?${q.toString()}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{ success: boolean; rounds: any[]; pagination: any }>(res);
+    },
+
+    async getAviatorBets(params: { page?: number; limit?: number; status?: string; funding?: string; search?: string }) {
+      const q = new URLSearchParams();
+      if (params.page) q.set('page', String(params.page));
+      if (params.limit) q.set('limit', String(params.limit));
+      if (params.status) q.set('status', params.status);
+      if (params.funding) q.set('funding', params.funding);
+      if (params.search) q.set('search', params.search);
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/aviator/bets?${q.toString()}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{ success: boolean; bets: any[]; pagination: any }>(res);
+    },
+
+    async toggleAviatorPause(paused?: boolean) {
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/aviator/toggle-pause`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...adminHeaders },
+        body: JSON.stringify(typeof paused === 'boolean' ? { paused } : {})
+      });
+      return handleResponse<{ success: boolean; isPaused: boolean }>(res);
+    },
+
+    async updateAviatorFeatureFlag(payload: {
+      status?: string;
+      rolloutPercent?: number;
+      allowedUserIds?: string[];
+      minBet?: number;
+      maxBet?: number;
+      maxPayoutPerTicket?: number;
+    }) {
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/aviator/feature-flag`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...adminHeaders },
+        body: JSON.stringify(payload)
+      });
+      return handleResponse<{ success: boolean; featureFlag: any }>(res);
     },
 
     affiliates: {

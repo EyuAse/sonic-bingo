@@ -11,6 +11,8 @@ import { CartelasDesk } from '../components/admin/CartelasDesk.tsx';
 import { BingoAdminDesk } from '../components/admin/BingoAdminDesk.tsx';
 import { AllGamesHistoryDesk } from '../components/admin/AllGamesHistoryDesk.tsx';
 import { KenoAdminDesk } from '../components/admin/KenoAdminDesk.tsx';
+
+const AviatorAdminDesk = React.lazy(() => import('../components/admin/AviatorAdminDesk.tsx'));
 import { TelegramBotDesk } from '../components/admin/TelegramBotDesk.tsx';
 import { BotEngineControllerDesk } from '../components/admin/BotEngineControllerDesk.tsx';
 import { AgentsDesk } from '../components/admin/AgentsDesk.tsx';
@@ -42,6 +44,8 @@ const TAB_TITLES: Record<AdminTab, string> = {
   'all-games': '🎮 All Games History',
   'keno-dashboard': '🎱 Keno Dashboard',
   'keno-ledger': '🎟️ Keno Rounds & Tickets',
+  'aviator-dashboard': '✈️ Aviator Dashboard',
+  'aviator-ledger': '🚀 Aviator Rounds & Bets',
   'telegram-bot': '📢 Telegram Bot',
   agents: '🤝 Agents',
   'affiliates-dir': '💼 Affiliate Manager',
@@ -84,6 +88,8 @@ export const AdminPage: React.FC = () => {
     activeTab === 'all-games' ||
     activeTab === 'keno-dashboard' ||
     activeTab === 'keno-ledger' ||
+    activeTab === 'aviator-dashboard' ||
+    activeTab === 'aviator-ledger' ||
     activeTab === 'bot-engine' ||
     activeTab === 'bot-players' ||
     activeTab === 'settings' ||
@@ -313,6 +319,22 @@ export const AdminPage: React.FC = () => {
           )}
           {activeTab === 'keno-ledger' && (
             <KenoAdminDesk view="ledger" onNavigateView={setActiveTab} />
+          )}
+
+          {/* TAB 6c: AVIATOR CRASH ADMIN DASHBOARD & LEDGER */}
+          {(activeTab === 'aviator-dashboard' || activeTab === 'aviator-ledger') && (
+            <React.Suspense
+              fallback={
+                <div style={{ padding: '24px', textAlign: 'center', color: 'var(--mute)' }}>
+                  Loading Aviator Desk...
+                </div>
+              }
+            >
+              <AviatorAdminDesk
+                view={activeTab === 'aviator-dashboard' ? 'dashboard' : 'ledger'}
+                onNavigateView={setActiveTab}
+              />
+            </React.Suspense>
           )}
 
           {/* TAB 7: TELEGRAM BOT & ADS BROADCAST CENTER */}
