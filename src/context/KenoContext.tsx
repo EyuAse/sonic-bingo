@@ -480,14 +480,14 @@ export const KenoProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   }, []);
 
   const maxStake = useCallback(() => {
-    const totalPlayable = walletBalance + walletBonus;
+    const totalPlayable = walletBalance;
     const currentRoundStaked = activeTickets.reduce((sum, t) => sum + Number(t.betAmount || 0), 0);
     const remainingRoundAllowance = Math.max(0, KENO_MAX_ROUND_BET - currentRoundStaked);
     const effectiveCap = remainingRoundAllowance > 0
       ? Math.min(KENO_MAX_TICKET_BET, totalPlayable, remainingRoundAllowance)
       : Math.min(KENO_MAX_TICKET_BET, totalPlayable);
     setStakeState(() => Math.max(KENO_MIN_BET, Math.min(KENO_MAX_TICKET_BET, Math.floor(effectiveCap))));
-  }, [walletBalance, walletBonus, activeTickets]);
+  }, [walletBalance, activeTickets]);
 
   const openDeposit = useCallback(() => {
     switchPage('deposit');
@@ -513,10 +513,14 @@ export const KenoProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       };
     }
 
-    const totalPlayable = Number((walletBalance + walletBonus).toFixed(2));
+    const totalPlayable = Number(walletBalance.toFixed(2));
     if (totalPlayable < stake) {
-      showToast(`Insufficient balance (${totalPlayable.toFixed(2)} < ${stake.toFixed(2)} ETB)`);
-      return { success: false, error: 'Insufficient balance' };
+      const msg =
+        walletBonus > 0
+          ? `Insufficient cash balance (${totalPlayable.toFixed(2)} ETB). Signup bonus is for Bingo only — deposit to play Keno.`
+          : `Insufficient cash balance (${totalPlayable.toFixed(2)} < ${stake.toFixed(2)} ETB)`;
+      showToast(msg);
+      return { success: false, error: msg };
     }
 
     if (isPlacingBetRef.current) {
@@ -571,10 +575,7 @@ export const KenoProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
                 return [resp.ticket, ...prev];
               });
             }
-            const deductFromBonus = Math.min(walletBonus, stake);
-            const deductFromReal = Number((stake - deductFromBonus).toFixed(2));
-            if (deductFromBonus > 0) deductBonus(deductFromBonus);
-            if (deductFromReal > 0) deductBalance(deductFromReal);
+            deductBalance(stake);
             refreshBalanceRef.current();
             setSelectedNumbers(new Set());
             resolve({ success: true, ticket: resp.ticket });
@@ -585,7 +586,7 @@ export const KenoProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         }
       );
     });
-  }, [phase, selectedNumbers, stake, activeTickets, walletBalance, walletBonus, userId, deductBalance, deductBonus, showToast, syncFromHttp]);
+  }, [phase, selectedNumbers, stake, activeTickets, walletBalance, walletBonus, userId, deductBalance, showToast, syncFromHttp]);
 
   const openRulesModal = useCallback((tab: 'rules' | 'fairness' = 'rules') => {
     setRulesModalTab(tab);

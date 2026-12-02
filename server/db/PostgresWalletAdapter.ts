@@ -174,12 +174,14 @@ export class PostgresWalletAdapter implements IWalletAdapter {
         }
       }
 
-      const totalFunds = Number((currentBalance + currentBonus).toFixed(2));
-
-      if (totalFunds < parsedAmount) {
+      // Fast Keno accepts real cash balance ONLY (signup bonus is strictly for Bingo)
+      if (currentBalance < parsedAmount) {
         return {
           success: false,
-          error: `Insufficient funds (${totalFunds.toFixed(2)} < ${parsedAmount.toFixed(2)} ETB)`,
+          error:
+            currentBonus > 0
+              ? `Insufficient cash balance (${currentBalance.toFixed(2)} ETB). Signup bonus is for Bingo only — deposit to play Keno.`
+              : `Insufficient cash balance (${currentBalance.toFixed(2)} < ${parsedAmount.toFixed(2)} ETB)`,
           balanceAfter: currentBalance,
           bonusAfter: currentBonus,
           referenceCode: '',
@@ -187,15 +189,14 @@ export class PostgresWalletAdapter implements IWalletAdapter {
         };
       }
 
-      const deductFromBonus = Math.min(currentBonus, parsedAmount);
-      const deductFromReal = Number((parsedAmount - deductFromBonus).toFixed(2));
-
+      const deductFromBonus = 0;
+      const deductFromReal = parsedAmount;
       const newBalance = Number((currentBalance - deductFromReal).toFixed(2));
-      const newBonus = Number((currentBonus - deductFromBonus).toFixed(2));
+      const newBonus = currentBonus;
 
       await client.query(
-        `UPDATE wallets SET balance = $1, bonus = $2, updated_at = CURRENT_TIMESTAMP WHERE user_id = $3`,
-        [newBalance, newBonus, resolvedId]
+        `UPDATE wallets SET balance = $1, updated_at = CURRENT_TIMESTAMP WHERE user_id = $2`,
+        [newBalance, resolvedId]
       );
 
       const desc = roundNumber > 0
@@ -206,7 +207,7 @@ export class PostgresWalletAdapter implements IWalletAdapter {
         `INSERT INTO wallet_transactions (
           user_id, type, amount, balance_after, reference_code, status, description
         ) VALUES ($1, 'bet', $2, $3, $4, 'completed', $5)`,
-        [resolvedId, parsedAmount, Number((newBalance + newBonus).toFixed(2)), ref, desc]
+        [resolvedId, parsedAmount, newBalance, ref, desc]
       );
 
       return {
@@ -214,7 +215,7 @@ export class PostgresWalletAdapter implements IWalletAdapter {
         balanceAfter: newBalance,
         bonusAfter: newBonus,
         referenceCode: ref,
-        usedBonus: deductFromBonus > 0,
+        usedBonus: false,
         realDeducted: deductFromReal,
         bonusDeducted: deductFromBonus
       };

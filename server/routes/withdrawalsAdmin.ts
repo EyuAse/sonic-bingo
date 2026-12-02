@@ -158,18 +158,29 @@ router.get('/queue', requireWithdrawalAdmin, async (_req: WithdrawalAdminRequest
         u.is_kyc_verified,
         u.created_at as user_joined_at,
         COALESCE(wal.balance, 0) as wallet_balance,
-        COALESCE((SELECT SUM(amount) FROM deposit_requests WHERE user_id = u.id AND status = 'approved'), 0) as total_deposited,
+        (
+          COALESCE((SELECT SUM(amount) FROM deposit_requests WHERE user_id = u.id AND status = 'approved'), 0) +
+          COALESCE((SELECT SUM(amount) FROM agent_deposit_requests WHERE player_id = u.id AND status = 'approved'), 0)
+        ) as total_deposited,
         COALESCE((SELECT SUM(amount) FROM withdrawal_requests WHERE user_id = u.id AND status = 'approved'), 0) as total_withdrawn,
         (
           COALESCE((SELECT SUM(bet_amount) FROM game_tickets WHERE user_id = u.id), 0) +
+          COALESCE((SELECT SUM(bet_amount) FROM keno_tickets WHERE user_id = u.id), 0) +
           COALESCE((SELECT SUM(amount) FROM wallet_transactions WHERE user_id = u.id AND type IN ('stake', 'bingo_stake', 'game_stake')), 0)
         ) as total_staked,
-        COALESCE((
-          SELECT COUNT(DISTINCT gt.round_id)
-          FROM game_tickets gt
-          JOIN game_rounds gr ON gt.round_id = gr.id
-          WHERE gt.user_id = u.id AND (gr.phase IN ('winner', 'ended') OR gt.status IN ('won', 'lost'))
-        ), 0) as completed_games
+        (
+          COALESCE((
+            SELECT COUNT(DISTINCT gt.round_id)
+            FROM game_tickets gt
+            JOIN game_rounds gr ON gt.round_id = gr.id
+            WHERE gt.user_id = u.id AND (gr.phase IN ('winner', 'ended') OR gt.status IN ('won', 'lost'))
+          ), 0) +
+          COALESCE((
+            SELECT COUNT(*)
+            FROM keno_tickets kt
+            WHERE kt.user_id = u.id AND kt.status IN ('won', 'lost')
+          ), 0)
+        ) as completed_games
       FROM withdrawal_requests w
       JOIN users u ON w.user_id = u.id
       LEFT JOIN wallets wal ON wal.user_id = u.id
@@ -224,8 +235,8 @@ router.get('/queue', requireWithdrawalAdmin, async (_req: WithdrawalAdminRequest
           passText: `Player completed ${completedGames} games (minimum 5 required)`,
           failText: `Player only completed ${completedGames} of 5 required games`,
           failureText: `Player only completed ${completedGames} of 5 required games`,
-          isBlocker: !minGamesCompleted,
-          blockApproval: !minGamesCompleted
+          isBlocker: false,
+          blockApproval: false
         },
         {
           id: 'kyc_verified',
@@ -257,8 +268,8 @@ router.get('/queue', requireWithdrawalAdmin, async (_req: WithdrawalAdminRequest
           passText: 'Within the 2,000 ETB request limit',
           failText: `Above the 2,000 ETB request limit (${amount.toLocaleString()} ETB)`,
           failureText: `Above the 2,000 ETB request limit (${amount.toLocaleString()} ETB)`,
-          isBlocker: !withinLimit,
-          blockApproval: !withinLimit
+          isBlocker: false,
+          blockApproval: false
         },
         {
           id: 'deposit_turnover',

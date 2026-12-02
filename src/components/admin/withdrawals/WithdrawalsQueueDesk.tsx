@@ -428,9 +428,14 @@ export const WithdrawalsQueueDesk: React.FC<WithdrawalsQueueDeskProps> = ({
                 </button>
               </div>
 
-              {activeItem.isApprovalBlocked && (
+              {activeItem.isApprovalBlocked && activeItem.playerActivity?.status === 'suspended' && (
                 <div className="w-tr w-dn" style={{ marginTop: '8px', fontWeight: 600 }}>
                   Approval is blocked while the player account is suspended. Reject this request or reactivate the player first.
+                </div>
+              )}
+              {!activeItem.isApprovalBlocked && (activeItem.failedChecksCount || 0) > 0 && (
+                <div className="w-tr" style={{ marginTop: '8px', fontWeight: 600, color: '#b45309' }}>
+                  Advisory compliance warnings detected below — review before approving or rejecting.
                 </div>
               )}
 

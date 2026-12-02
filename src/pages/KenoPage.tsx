@@ -88,7 +88,7 @@ export const KenoPage: React.FC<KenoPageProps> = ({ onBackToLobby }) => {
     refreshStats
   } = useKeno();
 
-  const playableBalance = Number((balance + bonus).toFixed(2));
+  const playableBalance = Number(balance.toFixed(2));
 
   // Tab State
   const [tab, setTab] = useState<'game' | 'history' | 'results' | 'stats' | 'leaders'>('game');
