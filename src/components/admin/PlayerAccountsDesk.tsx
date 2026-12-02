@@ -31,6 +31,7 @@ interface PlayerSummary {
   games: number;
   bingoGames?: number;
   kenoGames?: number;
+  aviatorGames?: number;
   source: string;
   joinedAt: string;
   lastActive: string;
@@ -46,7 +47,7 @@ interface GameStatsBreakdown {
 
 interface PlayerGameHistoryItem {
   id: string;
-  gameType: 'Bingo' | 'Keno';
+  gameType: 'Bingo' | 'Keno' | 'Aviator';
   date: string;
   createdAtMs: number;
   roomOrRound: string;
@@ -85,6 +86,7 @@ interface PlayerDetails {
   winsCount: number;
   bingoStats?: GameStatsBreakdown;
   kenoStats?: GameStatsBreakdown;
+  aviatorStats?: GameStatsBreakdown;
   notes: Array<{ id: string; note: string; createdBy: string; createdAt: string }>;
   txs: Array<[string, string, string, string, string]>;
   gms: Array<[string, string, string, string, string]>;
@@ -134,7 +136,7 @@ export const PlayerAccountsDesk: React.FC = () => {
 
   // Detail Tab
   const [activeTab, setActiveTab] = useState<'ov' | 'tx' | 'gm' | 'lg'>('ov');
-  const [gameTypeFilter, setGameTypeFilter] = useState<'all' | 'Bingo' | 'Keno'>('all');
+  const [gameTypeFilter, setGameTypeFilter] = useState<'all' | 'Bingo' | 'Keno' | 'Aviator'>('all');
 
   // Internal Note input
   const [newNoteInput, setNewNoteInput] = useState<string>('');
@@ -638,9 +640,9 @@ export const PlayerAccountsDesk: React.FC = () => {
                         <td>{fmt(p.bonus)} ETB</td>
                         <td>
                           <div>{fmt(p.games)}</div>
-                          {((p.bingoGames || 0) > 0 || (p.kenoGames || 0) > 0) && (
+                          {((p.bingoGames || 0) > 0 || (p.kenoGames || 0) > 0 || (p.aviatorGames || 0) > 0) && (
                             <div className="tr" style={{ fontSize: '11px' }}>
-                              B:{fmt(p.bingoGames || 0)} · K:{fmt(p.kenoGames || 0)}
+                              B:{fmt(p.bingoGames || 0)} · K:{fmt(p.kenoGames || 0)} · A:{fmt(p.aviatorGames || 0)}
                             </div>
                           )}
                         </td>
@@ -854,6 +856,13 @@ export const PlayerAccountsDesk: React.FC = () => {
                       {selectedDetails.kenoStats?.winsCount ?? 0} wins · Staked ETB {fmt(selectedDetails.kenoStats?.totalStaked ?? 0)}
                     </b>
                   </div>
+                  <div className="lg">
+                    <span style={{ color: 'var(--mute)' }}>Aviator played</span>
+                    <b>
+                      {fmt(selectedDetails.aviatorStats?.gamesCount ?? 0)} bets ·{' '}
+                      {selectedDetails.aviatorStats?.winsCount ?? 0} cashouts · Staked ETB {fmt(selectedDetails.aviatorStats?.totalStaked ?? 0)}
+                    </b>
+                  </div>
 
                   {/* Internal Notes Section */}
                   <div className="sec" style={{ marginTop: '14px', paddingTop: '10px' }}>
@@ -959,7 +968,7 @@ export const PlayerAccountsDesk: React.FC = () => {
                 return (
                   <div>
                     <div className="tabs" style={{ marginBottom: '10px', gap: '6px' }}>
-                      {(['all', 'Bingo', 'Keno'] as const).map(fKey => (
+                      {(['all', 'Bingo', 'Keno', 'Aviator'] as const).map(fKey => (
                         <button
                           key={fKey}
                           type="button"
@@ -970,7 +979,9 @@ export const PlayerAccountsDesk: React.FC = () => {
                             ? `All (${rawHistory.length})`
                             : fKey === 'Bingo'
                               ? `Bingo (${rawHistory.filter(i => i.gameType === 'Bingo').length})`
-                              : `Keno (${rawHistory.filter(i => i.gameType === 'Keno').length})`}
+                              : fKey === 'Keno'
+                                ? `Keno (${rawHistory.filter(i => i.gameType === 'Keno').length})`
+                                : `Aviator (${rawHistory.filter(i => i.gameType === 'Aviator').length})`}
                         </button>
                       ))}
                     </div>
@@ -1001,8 +1012,18 @@ export const PlayerAccountsDesk: React.FC = () => {
                                   className="b"
                                   style={{
                                     fontSize: '11px',
-                                    background: item.gameType === 'Keno' ? '#dcfce7' : '#dbeafe',
-                                    color: item.gameType === 'Keno' ? '#166534' : '#1e40af'
+                                    background:
+                                      item.gameType === 'Keno'
+                                        ? '#dcfce7'
+                                        : item.gameType === 'Aviator'
+                                          ? '#f3e8ff'
+                                          : '#dbeafe',
+                                    color:
+                                      item.gameType === 'Keno'
+                                        ? '#166534'
+                                        : item.gameType === 'Aviator'
+                                          ? '#6b21a8'
+                                          : '#1e40af'
                                   }}
                                 >
                                   {item.gameType.toUpperCase()}

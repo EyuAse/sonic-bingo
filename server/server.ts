@@ -28,6 +28,10 @@ import { gameEngine } from './game/BingoGameEngine.ts';
 import { kenoEngine } from './game/KenoGameEngine.ts';
 import { setupKenoSockets } from './sockets/kenoSocket.ts';
 import kenoRouter from './routes/keno.ts';
+import { aviatorEngine } from './game/AviatorGameEngine.ts';
+import { setupAviatorSockets } from './sockets/aviatorSocket.ts';
+import aviatorRouter from './routes/aviator.ts';
+import { adminAviatorRouter } from './routes/admin_aviator.ts';
 import { telegramBotService } from './services/telegramBotService.ts';
 import { registerAffiliateEventObserver } from './services/affiliateEventObserver.ts';
 
@@ -58,6 +62,9 @@ setupGameSockets(io);
 
 // Setup Fast Keno Socket Handlers (Strictly room-scoped 'keno_room', zero Bingo overlap)
 setupKenoSockets(io, kenoEngine);
+
+// Setup Aviator Socket Handlers (Strictly room-scoped 'aviator:room', zero Bingo/Keno overlap)
+setupAviatorSockets(io, aviatorEngine);
 
 // Security & Body Parsers
 app.use(helmet({
@@ -322,6 +329,7 @@ app.use('/api/wallet/agents', agentDiscoveryLimiter);
 app.use('/api/wallet', walletLimiter, walletRouter);
 app.use('/api/agent', agentRouter);
 app.use('/api/admin/jackpots', adminJackpotsRouter);
+app.use('/api/admin/aviator', adminAviatorRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api/admin/agent-recharges', adminRechargesRouter);
 app.use('/api/admin/agent-payouts', adminPayoutsRouter);
@@ -408,6 +416,9 @@ app.get('/api/public/jackpot-details', async (_req, res) => {
 
 // Fast Keno REST Endpoints (Isolated /api/keno/*)
 app.use('/api/keno', kenoRouter);
+
+// Aviator REST Endpoints (Isolated /api/aviator/*)
+app.use('/api/aviator', aviatorRouter);
 
 // Public Inbound Telegram Webhook aliases (accepts /api/telegram-webhook, /api/telegram/webhook, /telegram-webhook)
 app.post(['/api/telegram-webhook', '/api/telegram/webhook', '/telegram-webhook'], async (req, res) => {
@@ -534,7 +545,61 @@ if (process.env.NODE_ENV !== 'test') {
           ELSE 0
         END
       WHERE gt.cash_amount = 0 AND gt.bonus_amount = 0 AND gt.bet_amount > 0;
-    `).catch(err => console.warn('⚠️ [DB Schema] Agent vouchers / test_account auto-migration deferred:', err.message || err));
+      CREATE TABLE IF NOT EXISTS aviator_rounds (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        round_number BIGSERIAL UNIQUE NOT NULL,
+        status VARCHAR(20) NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'flying', 'crashed', 'cancelled')),
+        crash_point NUMERIC(10, 2) NOT NULL CHECK (crash_point >= 1.00),
+        server_seed VARCHAR(128) NOT NULL,
+        server_seed_hash VARCHAR(64) NOT NULL,
+        client_seed VARCHAR(64) NOT NULL DEFAULT 'sonic-aviator-public',
+        nonce BIGINT NOT NULL,
+        total_bets_count INT NOT NULL DEFAULT 0,
+        total_wagered NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        total_payout NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        started_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        crashed_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS idx_aviator_rounds_round_number ON aviator_rounds(round_number DESC);
+      CREATE INDEX IF NOT EXISTS idx_aviator_rounds_status ON aviator_rounds(status);
+      CREATE INDEX IF NOT EXISTS idx_aviator_rounds_crashed_at ON aviator_rounds(crashed_at DESC);
+      CREATE TABLE IF NOT EXISTS aviator_bets (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        round_id UUID NOT NULL REFERENCES aviator_rounds(id) ON DELETE CASCADE,
+        round_number BIGINT NOT NULL,
+        user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        slot_index SMALLINT NOT NULL DEFAULT 0 CHECK (slot_index IN (0, 1)),
+        bet_amount NUMERIC(12, 2) NOT NULL CHECK (bet_amount >= 1.00 AND bet_amount <= 10000.00),
+        auto_cashout NUMERIC(10, 2),
+        cashout_multiplier NUMERIC(10, 2),
+        payout_amount NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        real_deducted NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        bonus_deducted NUMERIC(12, 2) NOT NULL DEFAULT 0.00,
+        reference_code VARCHAR(100) NOT NULL DEFAULT '',
+        is_bonus BOOLEAN NOT NULL DEFAULT FALSE,
+        status VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'cashed_out', 'lost', 'refunded', 'cancelled')),
+        created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        cashed_out_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS idx_aviator_bets_round_id ON aviator_bets(round_id);
+      CREATE INDEX IF NOT EXISTS idx_aviator_bets_round_number ON aviator_bets(round_number DESC);
+      CREATE INDEX IF NOT EXISTS idx_aviator_bets_user_id ON aviator_bets(user_id, created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_aviator_bets_status ON aviator_bets(status);
+      CREATE INDEX IF NOT EXISTS idx_aviator_bets_payout ON aviator_bets(payout_amount DESC) WHERE status = 'cashed_out';
+      CREATE TABLE IF NOT EXISTS game_feature_flags (
+        game_key VARCHAR(50) PRIMARY KEY,
+        status VARCHAR(20) NOT NULL DEFAULT 'disabled' CHECK (status IN ('disabled', 'canary', 'enabled', 'maintenance')),
+        rollout_percent INT NOT NULL DEFAULT 0 CHECK (rollout_percent BETWEEN 0 AND 100),
+        allowed_user_ids JSONB NOT NULL DEFAULT '[]'::jsonb,
+        min_bet NUMERIC(10, 2) NOT NULL DEFAULT 2.00,
+        max_bet NUMERIC(10, 2) NOT NULL DEFAULT 500.00,
+        max_payout_per_ticket NUMERIC(12, 2) NOT NULL DEFAULT 20000.00,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+      INSERT INTO game_feature_flags (game_key, status, rollout_percent, allowed_user_ids, min_bet, max_bet, max_payout_per_ticket)
+      VALUES ('aviator', 'disabled', 0, '[]'::jsonb, 1.00, 500.00, 20000.00)
+      ON CONFLICT (game_key) DO NOTHING;
+    `).catch(err => console.warn('⚠️ [DB Schema] Agent vouchers / test_account / Aviator auto-migration deferred:', err.message || err));
     telegramBotService.healBroadcastSequence().catch(err => {
       console.warn('⚠️ [TelegramBotService] Sequence auto-sync deferred:', err.message || err);
     });
@@ -549,6 +614,9 @@ if (process.env.NODE_ENV !== 'test') {
     });
     kenoEngine.initializeFromDatabase().catch(err => {
       console.warn('⚠️ [Fast Keno Engine] DB initialization deferred:', err.message || err);
+    });
+    aviatorEngine.initializeFromDatabase().catch(err => {
+      console.warn('⚠️ [Aviator Engine] DB initialization deferred:', err.message || err);
     });
     registerAffiliateEventObserver();
   });

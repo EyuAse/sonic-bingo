@@ -173,10 +173,12 @@ adminPlayersRouter.get('/', requireAdmin, async (req: AuthenticatedRequest, res:
         COALESCE(u.last_login_at, u.created_at) as last_active_at,
         (
           COALESCE((SELECT COUNT(*) FROM game_tickets WHERE user_id = u.id), 0) +
-          COALESCE((SELECT COUNT(*) FROM keno_tickets WHERE user_id = u.id), 0)
+          COALESCE((SELECT COUNT(*) FROM keno_tickets WHERE user_id = u.id), 0) +
+          COALESCE((SELECT COUNT(*) FROM aviator_bets WHERE user_id = u.id AND status NOT IN ('cancelled', 'refunded')), 0)
         ) as "gamesCount",
         COALESCE((SELECT COUNT(*) FROM game_tickets WHERE user_id = u.id), 0) as "bingoGamesCount",
         COALESCE((SELECT COUNT(*) FROM keno_tickets WHERE user_id = u.id), 0) as "kenoGamesCount",
+        COALESCE((SELECT COUNT(*) FROM aviator_bets WHERE user_id = u.id AND status NOT IN ('cancelled', 'refunded')), 0) as "aviatorGamesCount",
         CASE 
           WHEN u.agent_id IS NOT NULL THEN CONCAT('Agent: ', COALESCE(ap.agent_code, 'Partner'))
           WHEN u.referred_by IS NOT NULL THEN 'Referral'
@@ -213,6 +215,7 @@ adminPlayersRouter.get('/', requireAdmin, async (req: AuthenticatedRequest, res:
         games: parseInt(p.gamesCount || '0', 10),
         bingoGames: parseInt(p.bingoGamesCount || '0', 10),
         kenoGames: parseInt(p.kenoGamesCount || '0', 10),
+        aviatorGames: parseInt(p.aviatorGamesCount || '0', 10),
         source: p.source,
         joinedAt: new Date(p.joined_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
         lastActive: formatRelativeTime(p.last_active_at)
@@ -276,8 +279,8 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
     }
     const user = userRes.rows[0];
 
-    // 2. Financial Aggregates (Separated Bingo vs Keno)
-    const [depRes, wdRes, stakeRes, bingoWinRes, kenoStatsRes, notesRes, logsRes, txsRes, gamesRes, kenoGamesRes, refCountRes] = await Promise.all([
+    // 2. Financial Aggregates (Separated Bingo vs Keno vs Aviator)
+    const [depRes, wdRes, stakeRes, bingoWinRes, kenoStatsRes, aviatorStatsRes, notesRes, logsRes, txsRes, gamesRes, kenoGamesRes, aviatorGamesRes, refCountRes] = await Promise.all([
       // Total approved deposits (Direct + P2P)
       query(`
         SELECT COALESCE(SUM(amount), 0) as total_dep
@@ -305,11 +308,14 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
         FROM game_tickets
         WHERE user_id = $1
       `, [id]),
-      // Total Bingo won & wins count (exclude KENO_WIN_ ledger credits)
+      // Total Bingo won & wins count (exclude KENO_WIN_ and AVIATOR_WIN_ ledger credits)
       query(`
         SELECT COALESCE(SUM(amount), 0) as total_won, COUNT(*) as wins_count
         FROM wallet_transactions
-        WHERE user_id = $1 AND type = 'win' AND COALESCE(reference_code, '') NOT LIKE 'KENO_WIN_%'
+        WHERE user_id = $1
+          AND type = 'win'
+          AND COALESCE(reference_code, '') NOT LIKE 'KENO_WIN_%'
+          AND COALESCE(reference_code, '') NOT LIKE 'AVIATOR_WIN_%'
       `, [id]),
       // Total Keno staked, won & counts
       query(`
@@ -319,6 +325,16 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
           COUNT(*) as keno_count,
           COUNT(*) FILTER (WHERE status = 'won') as keno_wins
         FROM keno_tickets
+        WHERE user_id = $1
+      `, [id]),
+      // Total Aviator staked, won & counts
+      query(`
+        SELECT
+          COALESCE(SUM(bet_amount) FILTER (WHERE status NOT IN ('cancelled', 'refunded')), 0) as aviator_stk,
+          COALESCE(SUM(payout_amount) FILTER (WHERE status = 'cashed_out'), 0) as aviator_won,
+          COUNT(*) FILTER (WHERE status NOT IN ('cancelled', 'refunded')) as aviator_count,
+          COUNT(*) FILTER (WHERE status = 'cashed_out') as aviator_wins
+        FROM aviator_bets
         WHERE user_id = $1
       `, [id]),
       // Notes
@@ -384,6 +400,26 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
         ORDER BY created_at DESC
         LIMIT 15
       `, [id]),
+      // Recent Aviator Bets
+      query(`
+        SELECT
+          b.id,
+          b.created_at,
+          b.round_number,
+          b.slot_index,
+          b.bet_amount,
+          b.cashout_multiplier,
+          b.payout_amount,
+          b.is_bonus,
+          b.status,
+          r.crash_point
+        FROM aviator_bets b
+        LEFT JOIN aviator_rounds r ON r.id = b.round_id
+        WHERE b.user_id = $1
+          AND b.status NOT IN ('cancelled', 'refunded')
+        ORDER BY b.created_at DESC
+        LIMIT 15
+      `, [id]),
       // Referral count
       query(`SELECT COUNT(*) as refs FROM referrals WHERE referrer_id = $1`, [id])
     ]);
@@ -404,10 +440,15 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
     const kenoGamesCount = parseInt(kenoStatsRes.rows[0]?.keno_count || '0', 10);
     const kenoWinsCount = parseInt(kenoStatsRes.rows[0]?.keno_wins || '0', 10);
 
-    const totalStk = Number((bingoTotalStk + kenoTotalStk).toFixed(2));
-    const totalWon = Number((bingoTotalWon + kenoTotalWon).toFixed(2));
-    const gamesCount = bingoGamesCount + kenoGamesCount;
-    const winsCount = bingoWinsCount + kenoWinsCount;
+    const aviatorTotalStk = parseFloat(aviatorStatsRes.rows[0]?.aviator_stk || '0');
+    const aviatorTotalWon = parseFloat(aviatorStatsRes.rows[0]?.aviator_won || '0');
+    const aviatorGamesCount = parseInt(aviatorStatsRes.rows[0]?.aviator_count || '0', 10);
+    const aviatorWinsCount = parseInt(aviatorStatsRes.rows[0]?.aviator_wins || '0', 10);
+
+    const totalStk = Number((bingoTotalStk + kenoTotalStk + aviatorTotalStk).toFixed(2));
+    const totalWon = Number((bingoTotalWon + kenoTotalWon + aviatorTotalWon).toFixed(2));
+    const gamesCount = bingoGamesCount + kenoGamesCount + aviatorGamesCount;
+    const winsCount = bingoWinsCount + kenoWinsCount + aviatorWinsCount;
     const netResult = Number((totalWon - totalStk).toFixed(2));
     const refCount = parseInt(refCountRes.rows[0]?.refs || '0', 10);
 
@@ -473,10 +514,31 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
           status: k.status,
           isBonus: Boolean(k.is_bonus)
         };
+      }),
+      ...aviatorGamesRes.rows.map(a => {
+        const d = new Date(a.created_at);
+        const payout = parseFloat(a.payout_amount || '0');
+        const mult = parseFloat(a.cashout_multiplier || '0');
+        const crash = parseFloat(a.crash_point || '0');
+        const isWin = a.status === 'cashed_out';
+        const statusStr = isWin ? 'Won' : (a.status === 'active' ? 'Live' : 'Lost');
+        return {
+          id: `aviator-${a.id}`,
+          gameType: 'Aviator' as const,
+          date: d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }),
+          createdAtMs: d.getTime(),
+          roomOrRound: `Round #${a.round_number}`,
+          stake: parseFloat(a.bet_amount || '0'),
+          entryDetail: `Slot #${(parseInt(a.slot_index || '0', 10) || 0) + 1}${mult > 0 ? ` · ${mult}x` : ''}${crash > 0 ? ` (Crash ${crash}x)` : ''}`,
+          resultLabel: isWin ? `Won +${payout.toFixed(0)}` : statusStr,
+          payoutAmount: payout,
+          status: isWin ? 'won' : (a.status === 'active' ? 'active' : 'lost'),
+          isBonus: Boolean(a.is_bonus)
+        };
       })
     ]
       .sort((a, b) => b.createdAtMs - a.createdAtMs)
-      .slice(0, 20);
+      .slice(0, 25);
 
     const formattedLogs = logsRes.rows.map(l => {
       const d = new Date(l.created_at);
@@ -534,6 +596,13 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
           totalStaked: kenoTotalStk,
           totalWon: kenoTotalWon,
           netResult: Number((kenoTotalWon - kenoTotalStk).toFixed(2))
+        },
+        aviatorStats: {
+          gamesCount: aviatorGamesCount,
+          winsCount: aviatorWinsCount,
+          totalStaked: aviatorTotalStk,
+          totalWon: aviatorTotalWon,
+          netResult: Number((aviatorTotalWon - aviatorTotalStk).toFixed(2))
         },
         notes: notesRes.rows.map(n => ({
           id: n.id,

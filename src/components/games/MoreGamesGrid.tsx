@@ -49,12 +49,25 @@ const POPULAR_GAMES: PopularGameTile[] = [
 
 interface MoreGamesGridProps {
   onSelectMode?: (mode: LobbyGameMode) => void;
+  canShowAviator?: boolean;
 }
 
-export const MoreGamesGrid: React.FC<MoreGamesGridProps> = ({ onSelectMode }) => {
+export const MoreGamesGrid: React.FC<MoreGamesGridProps> = ({ onSelectMode, canShowAviator = false }) => {
   const { switchPage, showToast } = useApp();
   const { lang } = useLanguage();
   const [showStakeModal, setShowStakeModal] = useState(false);
+
+  const visibleGames = POPULAR_GAMES.map((game) =>
+    game.id === 'crash' && canShowAviator
+      ? {
+          ...game,
+          title: 'Aviator',
+          titleAm: 'አቪዬተር',
+          img: '/assets/images/aviator.png',
+          comingSoon: false
+        }
+      : game
+  );
 
   const handleTileClick = (tile: PopularGameTile) => {
     telegramService.triggerHaptic('medium');
@@ -64,6 +77,10 @@ export const MoreGamesGrid: React.FC<MoreGamesGridProps> = ({ onSelectMode }) =>
     }
     if (tile.id === 'keno') {
       switchPage('keno');
+      return;
+    }
+    if (tile.id === 'crash' && canShowAviator) {
+      switchPage('aviator');
       return;
     }
     showToast(
@@ -100,7 +117,7 @@ export const MoreGamesGrid: React.FC<MoreGamesGridProps> = ({ onSelectMode }) =>
         </div>
 
         <div className="lobby-v2-popular-grid">
-          {POPULAR_GAMES.map((game) => (
+          {visibleGames.map((game) => (
             <button
               key={game.id}
               type="button"

@@ -10,6 +10,8 @@ export interface BotConfig {
   channelId?: string;
   autoPostMegaWins?: boolean;
   megaWinThreshold?: number;
+  autoPostAviatorWins?: boolean;
+  aviatorWinThreshold?: number;
 }
 
 export interface BroadcastOptions {
@@ -92,6 +94,8 @@ export class TelegramBotService {
     let channelId = process.env.TELEGRAM_CHANNEL_ID || '';
     let autoPostMegaWins = true;
     let megaWinThreshold = 300;
+    let autoPostAviatorWins = true;
+    let aviatorWinThreshold = 500;
 
     try {
       const res = await query('SELECT key, value FROM admin_settings WHERE key LIKE $1', ['telegram_%']);
@@ -101,6 +105,8 @@ export class TelegramBotService {
         if (row.key === 'telegram_channel_id' && row.value) channelId = row.value;
         if (row.key === 'telegram_auto_post_wins') autoPostMegaWins = row.value === 'true';
         if (row.key === 'telegram_mega_win_threshold') megaWinThreshold = parseFloat(row.value) || 300;
+        if (row.key === 'telegram_auto_post_aviator_wins') autoPostAviatorWins = row.value === 'true';
+        if (row.key === 'telegram_aviator_win_threshold') aviatorWinThreshold = parseFloat(row.value) || 500;
       }
     } catch (e) {
       // Table might still be initializing, use env vars
@@ -119,7 +125,9 @@ export class TelegramBotService {
       webAppUrl: webAppUrl.trim(),
       channelId: normalizedChannel,
       autoPostMegaWins,
-      megaWinThreshold
+      megaWinThreshold,
+      autoPostAviatorWins,
+      aviatorWinThreshold
     };
     this.lastConfigFetch = now;
     return this.cachedConfig;
@@ -1109,6 +1117,126 @@ export class TelegramBotService {
     } catch (e) {
       console.warn('Failed to announce winner on Telegram channel:', e);
     }
+  }
+
+  /**
+   * Automated Aviator Big Cashout Channel Announcement
+   */
+  public async announceAviatorWinner(params: {
+    userId: string;
+    amount: number;
+    betAmount: number;
+    roundNumber: number;
+    multiplier: number;
+  }) {
+    const cfg = await this.getConfig();
+    if (!cfg.autoPostAviatorWins || !cfg.channelId || !cfg.token) {
+      return;
+    }
+    if (params.amount < (cfg.aviatorWinThreshold || 500)) {
+      return;
+    }
+
+    let winnerLabel = 'VIP Aviator Pilot';
+    try {
+      const uRes = await query<{
+        full_name: string | null;
+        telegram_username: string | null;
+        is_test_account: boolean | null;
+      }>(
+        `SELECT full_name, telegram_username, is_test_account FROM users WHERE id = $1 LIMIT 1`,
+        [params.userId]
+      );
+      if (uRes.rows.length > 0) {
+        const u = uRes.rows[0];
+        if (u.is_test_account) return;
+        winnerLabel = u.telegram_username ? `@${u.telegram_username}` : (u.full_name || 'VIP Aviator Pilot');
+      }
+    } catch {
+      // Fallback to default pilot label
+    }
+
+    const text =
+      `✈️ <b>SONIC AVIATOR BIG CASHOUT!</b> 🚀🔥\n\n` +
+      `👑 <b>Pilot:</b> ${winnerLabel}\n` +
+      `💰 <b>Cashout:</b> <b>+${params.amount.toFixed(2)} ETB</b> (${params.multiplier.toFixed(2)}x)\n` +
+      `🎯 <b>Stake:</b> ${params.betAmount.toFixed(2)} ETB\n` +
+      `🎲 <b>Flight Round:</b> #${params.roundNumber}\n\n` +
+      `⚡ <i>New takeoff every 6 seconds! Tap below to fly &amp; cash out live!</i>`;
+
+    const meRes = await this.getMe();
+    const botUser = meRes.result?.username || 'sonicbingobot';
+    const aviatorUrl = `https://t.me/${botUser}/play?startapp=aviator`;
+
+    try {
+      await this.sendMessage(cfg.channelId, text, {
+        inlineKeyboard: [[{ text: '✈️ Fly Aviator Now!', url: aviatorUrl }]],
+        disablePreview: true
+      });
+      console.log(`✈️ [Telegram Aviator Winner Posted] ${winnerLabel} won ${params.amount} ETB at ${params.multiplier}x (Round #${params.roundNumber})`);
+    } catch (e) {
+      console.warn('Failed to announce Aviator winner on Telegram channel:', e);
+    }
+  }
+
+  /**
+   * 1-Click Live Aviator Spotlight Post (Admin Telegram Bot Desk)
+   */
+  public async postAviatorSpotlight(params: {
+    targetType?: 'channel' | 'all_users' | 'test';
+    targetId?: string;
+    pinMessage?: boolean;
+  }) {
+    const cfg = await this.getConfig();
+    const meRes = await this.getMe();
+    const botUser = meRes.result?.username || 'sonicbingobot';
+    const aviatorUrl = `https://t.me/${botUser}/play?startapp=aviator`;
+
+    let latestRound = 0;
+    let latestCrash = 0;
+    let peakCrash = 0;
+
+    try {
+      const [latestRes, peakRes] = await Promise.all([
+        query(
+          `SELECT round_number, crash_point FROM aviator_rounds WHERE status = 'crashed' ORDER BY crashed_at DESC LIMIT 1`
+        ),
+        query(
+          `SELECT COALESCE(MAX(crash_point), 0) as max_crash FROM aviator_rounds WHERE status = 'crashed' AND crashed_at >= NOW() - INTERVAL '24 hours'`
+        )
+      ]);
+      if (latestRes.rows.length > 0) {
+        latestRound = parseInt(latestRes.rows[0].round_number || '0', 10);
+        latestCrash = parseFloat(latestRes.rows[0].crash_point || '0');
+      }
+      peakCrash = parseFloat(peakRes.rows[0]?.max_crash || '0');
+    } catch {}
+
+    const roundLine = latestRound > 0 ? `🎲 <b>Latest Flight:</b> Round #${latestRound} (${latestCrash.toFixed(2)}x)\n` : '';
+    const peakLine = peakCrash >= 2 ? `🚀 <b>24h Peak Flight:</b> <b>${peakCrash.toFixed(2)}x</b> Multiplier!\n` : '';
+    const photoUrl = cfg.webAppUrl && cfg.webAppUrl.startsWith('https://')
+      ? `${cfg.webAppUrl.replace(/\/$/, '')}/assets/images/aviator.png`
+      : undefined;
+
+    const messageText =
+      `✈️ <b>SONIC AVIATOR — LIVE CRASH ARENA</b> 🚀🔥\n\n` +
+      `Place dual bets from <b>1 ETB</b>, watch the multiplier climb in real time, and <b>Cash Out before the plane flies away!</b>\n\n` +
+      roundLine +
+      peakLine +
+      `🔐 <b>100% Provably Fair</b> · Auto-Bet &amp; Auto-Cashout Ready\n` +
+      `⚡ <b>Instant Telebirr &amp; CBE Cashouts</b>\n\n` +
+      `👑 Tap below to board the next flight now! 👇`;
+
+    return this.broadcast({
+      title: `✈️ Aviator Live Spotlight${latestRound > 0 ? ` #${latestRound}` : ''}`,
+      messageText,
+      photoUrl,
+      buttonText: '✈️ Fly Aviator Now',
+      buttonUrl: aviatorUrl,
+      targetType: params.targetType || 'channel',
+      targetId: params.targetId || cfg.channelId,
+      pinMessage: Boolean(params.pinMessage)
+    });
   }
 
   /**

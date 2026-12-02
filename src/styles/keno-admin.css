@@ -1,0 +1,205 @@
+/* Scoped Keno Admin Desk Styles (Zero edits to existing admin.css) */
+.keno-admin-scope {
+  --panel: #f1f5f9;
+  --card: #ffffff;
+  --ink: #0f172a;
+  --mute: #64748b;
+  --line: #e2e8f0;
+  --chip: #e2e8f0;
+  --dark: #1e293b;
+  --grey: #475569;
+  --g: #16a34a;
+  --r: #dc2626;
+  padding: 20px 22px;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.keno-admin-scope .top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.keno-admin-scope .top h1 {
+  font-size: 24px;
+  font-weight: 700;
+  margin: 0;
+  color: var(--ink);
+}
+
+.keno-admin-scope .pillbox {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mute);
+}
+
+.keno-admin-scope .grid {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+
+.keno-admin-scope .g4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1024px) {
+  .keno-admin-scope .g4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .keno-admin-scope .g4 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.keno-admin-scope .card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  min-width: 0;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.keno-admin-scope .card.d {
+  background: linear-gradient(135deg, #1c1e1d, #2a2d2b 55%, #1a1c1b);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.keno-admin-scope .card h3 {
+  font-size: 16px;
+  font-weight: 700;
+  margin: 0 0 10px 0;
+}
+
+.keno-admin-scope .lab {
+  font-size: 13px;
+  color: var(--mute);
+  font-weight: 600;
+}
+
+.keno-admin-scope .card.d .lab {
+  color: #cbd5e1;
+}
+
+.keno-admin-scope .val {
+  font-size: 22px;
+  font-weight: 800;
+  margin: 6px 0;
+}
+
+.keno-admin-scope .tr {
+  font-size: 12px;
+  color: var(--mute);
+  font-weight: 500;
+}
+
+.keno-admin-scope .up {
+  color: #16a34a;
+  font-weight: 700;
+}
+
+.keno-admin-scope .dn {
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.keno-admin-scope .card.d .up {
+  color: #4ade80;
+}
+
+.keno-admin-scope .wrap {
+  overflow-x: auto;
+}
+
+.keno-admin-scope table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.keno-admin-scope th {
+  text-align: left;
+  color: var(--mute);
+  font-weight: 600;
+  padding: 9px 8px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.keno-admin-scope td {
+  padding: 10px 8px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.keno-admin-scope .tabs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.keno-admin-scope .tabs button,
+.keno-admin-scope .enqu-btn-secondary,
+.keno-admin-scope button.k {
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 6px 13px;
+  background: #f8fafc;
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.keno-admin-scope .tabs button.on {
+  background: #0f172a;
+  color: #ffffff;
+  border-color: #0f172a;
+}
+
+.keno-admin-scope button.k {
+  background: #10b981;
+  color: #ffffff;
+  border-color: #10b981;
+}
+
+.keno-admin-scope .enqu-panel-input {
+  background: #f8fafc;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 11px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.keno-admin-scope .b {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.keno-admin-scope .b.ok {
+  background: #dcfce7;
+  color: #166534;
+}

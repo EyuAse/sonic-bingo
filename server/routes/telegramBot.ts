@@ -53,7 +53,9 @@ router.get('/status', async (_req, res) => {
         webAppUrl: config.webAppUrl,
         channelId: config.channelId,
         autoPostMegaWins: config.autoPostMegaWins,
-        megaWinThreshold: config.megaWinThreshold
+        megaWinThreshold: config.megaWinThreshold,
+        autoPostAviatorWins: config.autoPostAviatorWins,
+        aviatorWinThreshold: config.aviatorWinThreshold
       },
       metrics: {
         totalTelegramUsers: parseInt(countRes.rows[0]?.total_telegram_users || '0', 10),
@@ -88,7 +90,7 @@ router.get('/channel-health', async (req, res) => {
  */
 router.post('/configure', async (req, res) => {
   try {
-    const { token, webAppUrl, channelId, autoPostMegaWins, megaWinThreshold } = req.body;
+    const { token, webAppUrl, channelId, autoPostMegaWins, megaWinThreshold, autoPostAviatorWins, aviatorWinThreshold } = req.body;
 
     const upsertSetting = async (key: string, val: string) => {
       await query(
@@ -128,6 +130,14 @@ router.post('/configure', async (req, res) => {
       await upsertSetting('telegram_mega_win_threshold', megaWinThreshold.toString());
     }
 
+    if (typeof autoPostAviatorWins === 'boolean') {
+      await upsertSetting('telegram_auto_post_aviator_wins', autoPostAviatorWins ? 'true' : 'false');
+    }
+
+    if (typeof aviatorWinThreshold === 'number') {
+      await upsertSetting('telegram_aviator_win_threshold', aviatorWinThreshold.toString());
+    }
+
     telegramBotService.clearConfigCache();
     const updated = await telegramBotService.getConfig();
 
@@ -139,7 +149,9 @@ router.post('/configure', async (req, res) => {
         webAppUrl: updated.webAppUrl,
         channelId: updated.channelId,
         autoPostMegaWins: updated.autoPostMegaWins,
-        megaWinThreshold: updated.megaWinThreshold
+        megaWinThreshold: updated.megaWinThreshold,
+        autoPostAviatorWins: updated.autoPostAviatorWins,
+        aviatorWinThreshold: updated.aviatorWinThreshold
       }
     });
   } catch (err: any) {
@@ -481,6 +493,28 @@ router.post('/broadcast', async (req, res) => {
   } catch (err: any) {
     console.error('Error creating broadcast:', err);
     return res.status(500).json({ success: false, error: err.message || 'Failed to send broadcast' });
+  }
+});
+
+/**
+ * 4b. 1-Click Live Aviator Spotlight Post
+ * POST /api/admin/telegram/aviator-spotlight
+ */
+router.post('/aviator-spotlight', async (req, res) => {
+  try {
+    const { targetType, targetId, pinMessage } = req.body || {};
+    const result = await telegramBotService.postAviatorSpotlight({
+      targetType: targetType || 'channel',
+      targetId,
+      pinMessage: Boolean(pinMessage)
+    });
+    if (result.success) {
+      return res.json(result);
+    }
+    return res.status(400).json(result);
+  } catch (err: any) {
+    console.error('Error posting Aviator spotlight:', err);
+    return res.status(500).json({ success: false, error: err.message || 'Failed to post Aviator spotlight' });
   }
 });
 
