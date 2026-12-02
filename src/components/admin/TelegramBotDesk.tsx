@@ -76,6 +76,7 @@ export const TelegramBotDesk: React.FC = () => {
     'ይጫወቱ እና ያሸንፉ! (Play and win!)'
   );
   const [btnText, setBtnText] = useState<string>('🎮 Play Bingo Now');
+  const [targetGame, setTargetGame] = useState<'bingo' | 'keno'>('bingo');
   const [btnUrl, setBtnUrl] = useState<string>('https://t.me/SonicGameOfficialBot/play');
   const [channelInput, setChannelInput] = useState<string>('@SonicGameEthiopia');
   const [pinPost, setPinPost] = useState<boolean>(true);
@@ -151,14 +152,47 @@ export const TelegramBotDesk: React.FC = () => {
       name: 'Happy Hour',
       sub: 'Limited Time · Amharic & English',
       title: '🌙 Happy Hour 2x Double Win Multiplier!',
-      banner: '',
+      banner: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/sonic-hero-75-vip.jpg',
       caption:
         '🌙 <b>የደስታ ሰዓት (Happy Hour) የ2 እጥፍ ክፍያ!</b> 👑✨\n\n' +
         '🔥 በሚቀጥሉት 2 ሰዓታት ውስጥ በሁሉም ክፍሎች የሚገኙ አሸናፊዎች <b>2 እጥፍ ድል</b> ያገኛሉ!\n' +
         '🎲 600 ካርቴላዎች ዝግጁ ሆነዋል\n' +
         '⚡ የቀጥታ ፈጣን ክፍያዎች\n\n' +
         'እድልዎን አሁኑኑ ይሞክሩ! 👇',
-      btn: '🔥 Play Happy Hour 2x'
+      btn: '🔥 Play Happy Hour 2x',
+      game: 'bingo' as const
+    },
+    {
+      id: 'keno_1000x',
+      icon: '⚡',
+      name: 'Fast Keno 1,000x',
+      sub: '20/80 Keno · Amharic & English',
+      title: '⚡ Fast Keno (20/80) — Win Up to 1,000x Every 60 Seconds!',
+      banner: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/fast-keno-hero-exact.png',
+      caption:
+        '⚡ <b>ፈጣን ኬኖ (Fast Keno 20/80) — በየ 60 ሰከንዱ ትልቅ ድል!</b> 🎯💰\n\n' +
+        '🔢 ከ 1 እስከ 80 ቁጥሮች ይምረጡ (ከ 1–10 ስፖቶች)\n' +
+        '🚀 እስከ <b>1,000x</b> የሚደርስ ሽልማት በ2 ETB ብቻ ይጀምሩ!\n' +
+        '💳 ቅጽበታዊ ክፍያ በቴሌብር እና በሲቢኢ ብር\n\n' +
+        '<b>Pick your lucky numbers and play Fast Keno now!</b> 👇',
+      btn: '⚡ Play Fast Keno Now',
+      game: 'keno' as const
+    },
+    {
+      id: 'keno_rush',
+      icon: '🎯',
+      name: 'Keno Hot Numbers',
+      sub: 'Live 20/80 Rush · Amharic & English',
+      title: '🎯 Keno Hot Numbers Rush — Instant Payouts!',
+      banner: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/lobby-keno-20-80-tile.jpg',
+      caption:
+        '🎯 <b>የኬኖ ቀጥታ ውድድር (Keno Live Draw)!</b> 🔥✨\n\n' +
+        '⏱️ በየደቂቃው አዲስ የ20/80 እጣ ይወጣል\n' +
+        '💎 ትክክለኛ እና ግልፅ (Provably Fair) ስርዓት\n' +
+        '⚡ አሸንፈው ወዲያውኑ በቴሌብር ያውጡ!\n\n' +
+        'አሁኑኑ ቁጥሮችዎን ይምረጡ! 👇',
+      btn: '🎯 Pick Keno Numbers',
+      game: 'keno' as const
     }
   ];
 
@@ -265,10 +299,18 @@ export const TelegramBotDesk: React.FC = () => {
 
   // Apply Pre-built Template
   const handleApplyTemplate = (tpl: typeof TEMPLATES[0]) => {
+    const gameTarget: 'bingo' | 'keno' = (tpl as any).game === 'keno' ? 'keno' : 'bingo';
+    setTargetGame(gameTarget);
     setCampaignTitle(tpl.title);
     setCaption(tpl.caption);
     setBannerUrl(tpl.banner);
     setBtnText(tpl.btn);
+    const handle = status?.bot?.username || 'SonicGameOfficialBot';
+    setBtnUrl(
+      gameTarget === 'keno'
+        ? `https://t.me/${handle}?startapp=keno`
+        : `https://t.me/${handle}/play`
+    );
     showToast(`✨ Loaded template: ${tpl.name}`);
   };
 
@@ -610,6 +652,7 @@ export const TelegramBotDesk: React.FC = () => {
           <div className="tg-tpls">
             {TEMPLATES.map((tpl) => {
               const isSelected = campaignTitle === tpl.title;
+              const isKenoTpl = (tpl as any).game === 'keno';
               return (
                 <button
                   key={tpl.id}
@@ -619,7 +662,21 @@ export const TelegramBotDesk: React.FC = () => {
                 >
                   <i>{tpl.icon}</i>
                   <span>
-                    <b>{tpl.name}</b>
+                    <b style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      {tpl.name}
+                      <span
+                        style={{
+                          fontSize: '10px',
+                          fontWeight: 700,
+                          padding: '1px 6px',
+                          borderRadius: '999px',
+                          background: isKenoTpl ? 'rgba(245, 158, 11, 0.16)' : 'rgba(16, 185, 129, 0.14)',
+                          color: isKenoTpl ? '#b45309' : '#047857'
+                        }}
+                      >
+                        {isKenoTpl ? 'KENO' : 'BINGO'}
+                      </span>
+                    </b>
                     <small>{tpl.sub}</small>
                   </span>
                 </button>
@@ -756,6 +813,24 @@ export const TelegramBotDesk: React.FC = () => {
                   value={bannerUrl}
                   onChange={(e) => setBannerUrl(e.target.value)}
                 />
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                  {[
+                    { label: '🎮 Bingo Hero', url: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/sonic-hero-75-vip.jpg' },
+                    { label: '⚡ Keno Hero', url: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/fast-keno-hero-exact.png' },
+                    { label: '🎯 Keno Tile', url: 'https://sonic-bingo.asoeyo029.workers.dev/assets/images/lobby-keno-20-80-tile.jpg' },
+                    { label: 'Clear', url: '' }
+                  ].map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      className="tg-b sec"
+                      style={{ padding: '4px 9px', fontSize: '11.5px' }}
+                      onClick={() => setBannerUrl(preset.url)}
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
 
                 <div className="tg-lr">
                   <label htmlFor="tf_cap">Caption</label>
@@ -794,7 +869,33 @@ export const TelegramBotDesk: React.FC = () => {
               {/* Button Settings */}
               <div className="tg-sec">
                 <h4>Button</h4>
-                <p>Opens the Mini App when tapped.</p>
+                <p>Opens the Mini App when tapped (choose Bingo Lobby or Fast Keno).</p>
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+                  <button
+                    type="button"
+                    className={`tg-b ${targetGame === 'bingo' ? 'pri' : 'sec'}`}
+                    style={{ padding: '6px 12px', fontSize: '12px' }}
+                    onClick={() => {
+                      setTargetGame('bingo');
+                      const handle = status?.bot?.username || 'SonicGameOfficialBot';
+                      setBtnUrl(`https://t.me/${handle}/play`);
+                    }}
+                  >
+                    🎮 Bingo Lobby
+                  </button>
+                  <button
+                    type="button"
+                    className={`tg-b ${targetGame === 'keno' ? 'pri' : 'sec'}`}
+                    style={{ padding: '6px 12px', fontSize: '12px' }}
+                    onClick={() => {
+                      setTargetGame('keno');
+                      const handle = status?.bot?.username || 'SonicGameOfficialBot';
+                      setBtnUrl(`https://t.me/${handle}?startapp=keno`);
+                    }}
+                  >
+                    ⚡ Fast Keno (20/80)
+                  </button>
+                </div>
                 <div className="tg-2c">
                   <div>
                     <label htmlFor="tf_btn" style={{ marginTop: 0 }}>Button text</label>
@@ -875,7 +976,12 @@ export const TelegramBotDesk: React.FC = () => {
                       className="tg-img"
                       style={
                         bannerUrl
-                          ? { backgroundImage: `url(${bannerUrl})`, backgroundSize: 'cover' }
+                          ? {
+                              backgroundImage: `url(${bannerUrl})`,
+                              backgroundSize: 'cover',
+                              backgroundPosition: 'center',
+                              backgroundRepeat: 'no-repeat'
+                            }
                           : undefined
                       }
                     />
@@ -890,11 +996,12 @@ export const TelegramBotDesk: React.FC = () => {
                   </div>
 
                   {/* Inline WebApp Button */}
-                  <div className="tg-ib">{btnText || '🎮 Play Bingo Now'}</div>
+                  <div className="tg-ib">{btnText || (targetGame === 'keno' ? '⚡ Play Fast Keno Now' : '🎮 Play Bingo Now')}</div>
                 </div>
               </div>
               <div className="tr" style={{ textAlign: 'center', marginTop: '10px', color: 'var(--mute)', fontSize: '12px' }}>
-                Live preview in Telegram
+                Live preview in Telegram · Opens: <b>{targetGame === 'keno' ? '⚡ Fast Keno (20/80)' : '🎮 Bingo Lobby'}</b>
+                {btnUrl ? <div style={{ fontSize: '11px', opacity: 0.85, wordBreak: 'break-all', marginTop: '2px' }}>{btnUrl}</div> : null}
               </div>
             </div>
           </div>

@@ -188,6 +188,8 @@ interface AdminContextType {
   totalAgentsCount: number;
   totalAgentBalance: number;
   activeAgentsCount: number;
+  playerCashFloat: number;
+  playerBonusFloat: number;
   agentsList: any[];
   weeklyRevenueData: { day: string; date: string; revenue: number }[];
   refreshAdminData: () => Promise<void>;
@@ -432,6 +434,8 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [totalAgentsCount, setTotalAgentsCount] = useState<number>(0);
   const [totalAgentBalance, setTotalAgentBalance] = useState<number>(0);
   const [activeAgentsCount, setActiveAgentsCount] = useState<number>(0);
+  const [playerCashFloat, setPlayerCashFloat] = useState<number>(0);
+  const [playerBonusFloat, setPlayerBonusFloat] = useState<number>(0);
   const [agentsList, setAgentsList] = useState<any[]>([]);
   const [weeklyRevenueData, setWeeklyRevenueData] = useState<{ day: string; date: string; revenue: number }[]>([]);
 
@@ -576,6 +580,12 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         }
         if (typeof statsRes.stats.realCashGamingProfit === 'number') {
           setRealCashGamingProfit(statsRes.stats.realCashGamingProfit);
+        }
+        if (typeof statsRes.stats.playerCashFloat === 'number') {
+          setPlayerCashFloat(statsRes.stats.playerCashFloat);
+        }
+        if (typeof statsRes.stats.playerBonusFloat === 'number') {
+          setPlayerBonusFloat(statsRes.stats.playerBonusFloat);
         }
         if (typeof statsRes.stats.todayGamesPlayed === 'number') {
           setTodayGamesPlayed(statsRes.stats.todayGamesPlayed);
@@ -921,6 +931,8 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         totalAgentsCount,
         totalAgentBalance,
         activeAgentsCount,
+        playerCashFloat,
+        playerBonusFloat,
         agentsList,
         weeklyRevenueData,
         refreshAdminData,

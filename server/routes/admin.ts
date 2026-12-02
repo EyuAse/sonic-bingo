@@ -1164,6 +1164,7 @@ router.get('/stats', requireAdmin, async (_req, res) => {
       jackpotPoolRes,
       jackpotPaidRes,
       agentStatsRes,
+      playerWalletRes,
       weeklyRevenueRes
     ] = await Promise.all([
       query(
@@ -1256,6 +1257,14 @@ router.get('/stats', requireAdmin, async (_req, res) => {
         FROM agent_profiles
       `),
       query(`
+        SELECT
+          COALESCE(SUM(w.balance), 0) as player_cash_float,
+          COALESCE(SUM(w.bonus), 0) as player_bonus_float
+        FROM wallets w
+        JOIN users u ON w.user_id = u.id
+        WHERE u.role = 'player' AND ${realPlayerSql('u')}
+      `),
+      query(`
         WITH daily_bingo_fee AS (
           SELECT
             DATE(gt.created_at) as dt,
@@ -1298,6 +1307,7 @@ router.get('/stats', requireAdmin, async (_req, res) => {
     const kStats = kenoStatsRes.rows[0] || {};
     const netCash = parseFloat(netCashRes.rows[0]?.today_net_cash_profit || '0');
     const aStats = agentStatsRes.rows[0] || {};
+    const pwStats = playerWalletRes.rows[0] || {};
     const totalDeposits = parseFloat(depositSumRes.rows[0]?.total || '0');
     const totalWithdrawals = parseFloat(withdrawSumRes.rows[0]?.total || '0');
     const bingoCashStaked = parseFloat(rStats.bingo_cash_staked || '0');
@@ -1335,6 +1345,8 @@ router.get('/stats', requireAdmin, async (_req, res) => {
         totalAgents: parseInt(aStats.total_agents || '0', 10),
         totalAgentBalance: parseFloat(aStats.total_agent_balance || '0'),
         activeAgentsCount: parseInt(aStats.active_agents || '0', 10),
+        playerCashFloat: parseFloat(pwStats.player_cash_float || '0'),
+        playerBonusFloat: parseFloat(pwStats.player_bonus_float || '0'),
         weeklyRevenue: weeklyRevenueRes.rows.map(r => ({
           day: r.day_name,
           date: r.round_date,

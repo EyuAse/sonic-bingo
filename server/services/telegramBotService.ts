@@ -393,6 +393,7 @@ export class TelegramBotService {
   public async setMyCommands(customCommands?: Array<{ command: string; description: string }>): Promise<{ success: boolean; message: string }> {
     const commands = customCommands || [
       { command: 'play', description: '🎮 Launch Sonic Bingo Mini App' },
+      { command: 'keno', description: '⚡ Play Fast Keno (20/80 · 1,000x)' },
       { command: 'start', description: '👑 Welcome & 50 ETB Bonus Gift' },
       { command: 'wallet', description: '💰 Balance, Deposit & Withdraw' },
       { command: 'bonus', description: '🎁 Claim 50 ETB Welcome Bonus' },
@@ -462,9 +463,16 @@ export class TelegramBotService {
     replyMarkup?: any;
     pin?: boolean;
   } = {}) {
+    let resolvedPhoto = (photoUrl || '').trim();
+    if (resolvedPhoto.startsWith('/')) {
+      const cfg = await this.getConfig();
+      const origin = (cfg.webAppUrl || 'https://sonic-bingo.asoeyo029.workers.dev').replace(/\/+$/, '');
+      resolvedPhoto = `${origin}${resolvedPhoto}`;
+    }
+
     const payload: any = {
       chat_id: chatId,
-      photo: photoUrl,
+      photo: resolvedPhoto,
       caption,
       parse_mode: 'HTML'
     };
@@ -1538,8 +1546,10 @@ export class TelegramBotService {
 
       this.setChatMenuButtonForChat(chatId, 'web_app', verifiedPlayAppUrl).catch(() => {});
 
+      const kenoAppUrl = this.getVersionedWebAppUrl(webAppUrl, 'keno');
       const inlineKeyboard = [
         [{ text: '🎮 Play Bingo Now (50 ETB Gift)', web_app: { url: verifiedPlayAppUrl } }],
+        [{ text: '⚡ Play Fast Keno (20/80)', web_app: { url: kenoAppUrl } }],
         [{ text: '📢 Join Official Channel', url: channelLink }]
       ];
 
@@ -1668,6 +1678,24 @@ export class TelegramBotService {
       } else {
         await this.sendMessage(chatId, promoText, { inlineKeyboard });
       }
+      return true;
+    }
+
+    // ── ⚡ FAST KENO COMMAND ──
+    if (text === '/keno') {
+      const kenoAppUrl = this.getVersionedWebAppUrl(webAppUrl, 'keno');
+      await this.sendMessage(
+        chatId,
+        '⚡ <b>ፈጣን ኬኖ (Fast Keno 20/80)!</b> 🎯\n\n' +
+        '• በየ 60 ሰከንዱ አዲስ እጣ ይወጣል\n' +
+        '• ከ 2 ETB ጀምሮ እስከ <b>1,000x</b> ሽልማት ያሸንፉ!\n' +
+        '• Pick 1–10 numbers and win instantly!',
+        {
+          inlineKeyboard: [
+            [{ text: '⚡ Play Fast Keno Now', web_app: { url: kenoAppUrl } }]
+          ]
+        }
+      );
       return true;
     }
 

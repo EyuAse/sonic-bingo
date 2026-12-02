@@ -68,6 +68,11 @@ export const App: React.FC = () => {
         switchPage('agent');
         return;
       }
+      const gameParam = (searchParams?.get('game') || '').trim().toLowerCase();
+      if (gameParam === 'keno' || refCandidate.toLowerCase() === 'keno') {
+        switchPage('keno');
+        return;
+      }
       switchPage('games');
     }
   }, [isAuthenticated, currentPage, switchPage]);

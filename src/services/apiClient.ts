@@ -1038,6 +1038,8 @@ export const apiClient = {
           totalAgents?: number;
           totalAgentBalance?: number;
           activeAgentsCount?: number;
+          playerCashFloat?: number;
+          playerBonusFloat?: number;
           weeklyRevenue?: { day: string; date: string; revenue: number }[];
         };
       }>(res);

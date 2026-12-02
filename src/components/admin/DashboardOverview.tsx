@@ -29,6 +29,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
     totalAgentsCount,
     totalAgentBalance,
     activeAgentsCount,
+    playerCashFloat,
+    playerBonusFloat,
     agentsList,
     weeklyRevenueData,
     approveAndReleaseTransaction,
@@ -107,8 +109,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
         <span className="av" title="Admin Profile" />
       </div>
 
-      {/* 2. Top 4 Stat Cards Grid (.g4) */}
-      <div className="grid g4">
+      {/* 2. Top Stat Cards Grid */}
+      <div className="grid g4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))' }}>
         {/* Card 1: Platform Net Cash Profit (Deposits - Withdrawals) */}
         <div className="card d">
           <div className="lab">Platform Net Cash Profit</div>
@@ -126,6 +128,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ onNavigate
           <div className="val">{formatNumber(activePlayersCount)}</div>
           <div className="tr">
             <span className="up">{TRD} {formatNumber(totalUsersCount || users.length)}</span> registered users
+          </div>
+        </div>
+
+        {/* Card 3: Player Cash Float */}
+        <div className="card">
+          <div className="lab">Player Cash Float</div>
+          <div className="val">ETB {formatNumber(playerCashFloat)}</div>
+          <div className="tr">
+            <span className="up">{TRD} Wallet</span> · Bonus: ETB {formatNumber(playerBonusFloat)}
           </div>
         </div>
 
