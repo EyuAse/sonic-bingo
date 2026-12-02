@@ -612,7 +612,7 @@ export const WithdrawalsQueueDesk: React.FC<WithdrawalsQueueDeskProps> = ({
             {/* Payout Reference Input */}
             <div style={{ marginTop: '14px' }}>
               <label style={{ display: 'block', fontSize: '13px', color: 'var(--mute)', fontWeight: 600, marginBottom: '6px' }}>
-                Payout reference (optional)
+                Payout reference (required)
               </label>
               <input
                 type="text"
@@ -646,7 +646,7 @@ export const WithdrawalsQueueDesk: React.FC<WithdrawalsQueueDeskProps> = ({
               <button
                 type="button"
                 className="w-btn k"
-                disabled={submitting || (modalItem.failedChecksCount > 0 && !warningsAck)}
+                disabled={submitting || !payoutRef.trim() || (modalItem.failedChecksCount > 0 && !warningsAck)}
                 onClick={handleConfirmApprove}
                 style={{ padding: '8px 18px', fontSize: '13.5px' }}
               >

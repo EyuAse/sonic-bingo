@@ -250,17 +250,6 @@ router.get('/queue', requireWithdrawalAdmin, async (_req: WithdrawalAdminRequest
           blockApproval: false
         },
         {
-          id: 'name_match',
-          ok: nameMatch,
-          label: 'Payout name matches the player',
-          title: 'Payout name matches the player',
-          passText: 'Payout name matches the player',
-          failText: `Payout name "${payoutName}" does not match "${registeredName}"`,
-          failureText: `Payout name "${payoutName}" does not match "${registeredName}"`,
-          isBlocker: false,
-          blockApproval: false
-        },
-        {
           id: 'amount_limit',
           ok: withinLimit,
           label: 'Within the 2,000 ETB request limit',
@@ -323,7 +312,7 @@ router.get('/queue', requireWithdrawalAdmin, async (_req: WithdrawalAdminRequest
         accountPhone: row.account_phone || row.user_phone,
         destination: row.account_phone,
         accountName: payoutName,
-        nameMismatch: !nameMatch,
+        nameMismatch: false,
         status: row.status,
         createdAt: row.created_at,
         waitingMinutes,
@@ -595,7 +584,10 @@ router.post('/:id/approve', requireWithdrawalAdmin, async (req: WithdrawalAdminR
         throw new Error('Approval is blocked while the player account is suspended.');
       }
 
-      const cleanRef = payoutReference ? String(payoutReference).trim() : null;
+      const cleanRef = payoutReference ? String(payoutReference).trim().slice(0, 120) : '';
+      if (!cleanRef) {
+        throw new Error('Transaction ID / Payout reference is required to approve withdrawal.');
+      }
 
       // 2. Update status to approved
       await client.query(`

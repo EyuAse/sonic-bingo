@@ -420,7 +420,7 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
           wr.amount,
           wr.payment_method,
           wr.account_phone as player_phone,
-          CONCAT('WD-', UPPER(wr.payment_method), '-', SUBSTRING(CAST(wr.id as TEXT), 1, 6)) as reference_number,
+          COALESCE(NULLIF(TRIM(wr.payout_reference), ''), CONCAT('WD-', UPPER(wr.payment_method), '-', SUBSTRING(CAST(wr.id as TEXT), 1, 6))) as reference_number,
           wr.status,
           NULL as rejection_reason,
           NULL as receipt_image,
