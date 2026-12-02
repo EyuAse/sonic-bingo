@@ -28,6 +28,9 @@ import { gameEngine } from './game/BingoGameEngine.ts';
 import { kenoEngine } from './game/KenoGameEngine.ts';
 import { setupKenoSockets } from './sockets/kenoSocket.ts';
 import kenoRouter from './routes/keno.ts';
+import { aviatorEngine } from './game/AviatorGameEngine.ts';
+import { setupAviatorSockets } from './sockets/aviatorSocket.ts';
+import aviatorRouter from './routes/aviator.ts';
 import { telegramBotService } from './services/telegramBotService.ts';
 import { registerAffiliateEventObserver } from './services/affiliateEventObserver.ts';
 
@@ -58,6 +61,9 @@ setupGameSockets(io);
 
 // Setup Fast Keno Socket Handlers (Strictly room-scoped 'keno_room', zero Bingo overlap)
 setupKenoSockets(io, kenoEngine);
+
+// Setup Aviator Socket Handlers (Strictly room-scoped 'aviator:room', zero Bingo/Keno overlap)
+setupAviatorSockets(io, aviatorEngine);
 
 // Security & Body Parsers
 app.use(helmet({
@@ -409,6 +415,9 @@ app.get('/api/public/jackpot-details', async (_req, res) => {
 // Fast Keno REST Endpoints (Isolated /api/keno/*)
 app.use('/api/keno', kenoRouter);
 
+// Aviator REST Endpoints (Isolated /api/aviator/*)
+app.use('/api/aviator', aviatorRouter);
+
 // Public Inbound Telegram Webhook aliases (accepts /api/telegram-webhook, /api/telegram/webhook, /telegram-webhook)
 app.post(['/api/telegram-webhook', '/api/telegram/webhook', '/telegram-webhook'], async (req, res) => {
   try {
@@ -603,6 +612,9 @@ if (process.env.NODE_ENV !== 'test') {
     });
     kenoEngine.initializeFromDatabase().catch(err => {
       console.warn('⚠️ [Fast Keno Engine] DB initialization deferred:', err.message || err);
+    });
+    aviatorEngine.initializeFromDatabase().catch(err => {
+      console.warn('⚠️ [Aviator Engine] DB initialization deferred:', err.message || err);
     });
     registerAffiliateEventObserver();
   });

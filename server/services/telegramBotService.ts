@@ -10,6 +10,8 @@ export interface BotConfig {
   channelId?: string;
   autoPostMegaWins?: boolean;
   megaWinThreshold?: number;
+  autoPostAviatorWins?: boolean;
+  aviatorWinThreshold?: number;
 }
 
 export interface BroadcastOptions {
@@ -92,6 +94,8 @@ export class TelegramBotService {
     let channelId = process.env.TELEGRAM_CHANNEL_ID || '';
     let autoPostMegaWins = true;
     let megaWinThreshold = 300;
+    let autoPostAviatorWins = true;
+    let aviatorWinThreshold = 500;
 
     try {
       const res = await query('SELECT key, value FROM admin_settings WHERE key LIKE $1', ['telegram_%']);
@@ -101,6 +105,8 @@ export class TelegramBotService {
         if (row.key === 'telegram_channel_id' && row.value) channelId = row.value;
         if (row.key === 'telegram_auto_post_wins') autoPostMegaWins = row.value === 'true';
         if (row.key === 'telegram_mega_win_threshold') megaWinThreshold = parseFloat(row.value) || 300;
+        if (row.key === 'telegram_auto_post_aviator_wins') autoPostAviatorWins = row.value === 'true';
+        if (row.key === 'telegram_aviator_win_threshold') aviatorWinThreshold = parseFloat(row.value) || 500;
       }
     } catch (e) {
       // Table might still be initializing, use env vars
@@ -119,7 +125,9 @@ export class TelegramBotService {
       webAppUrl: webAppUrl.trim(),
       channelId: normalizedChannel,
       autoPostMegaWins,
-      megaWinThreshold
+      megaWinThreshold,
+      autoPostAviatorWins,
+      aviatorWinThreshold
     };
     this.lastConfigFetch = now;
     return this.cachedConfig;
@@ -1108,6 +1116,66 @@ export class TelegramBotService {
       console.log(`📢 [Telegram Channel Winner Posted] ${winnerName} won ${amount} ETB`);
     } catch (e) {
       console.warn('Failed to announce winner on Telegram channel:', e);
+    }
+  }
+
+  /**
+   * Automated Aviator Big Cashout Channel Announcement
+   */
+  public async announceAviatorWinner(params: {
+    userId: string;
+    amount: number;
+    betAmount: number;
+    roundNumber: number;
+    multiplier: number;
+  }) {
+    const cfg = await this.getConfig();
+    if (!cfg.autoPostAviatorWins || !cfg.channelId || !cfg.token) {
+      return;
+    }
+    if (params.amount < (cfg.aviatorWinThreshold || 500)) {
+      return;
+    }
+
+    let winnerLabel = 'VIP Aviator Pilot';
+    try {
+      const uRes = await query<{
+        full_name: string | null;
+        telegram_username: string | null;
+        is_test_account: boolean | null;
+      }>(
+        `SELECT full_name, telegram_username, is_test_account FROM users WHERE id = $1 LIMIT 1`,
+        [params.userId]
+      );
+      if (uRes.rows.length > 0) {
+        const u = uRes.rows[0];
+        if (u.is_test_account) return;
+        winnerLabel = u.telegram_username ? `@${u.telegram_username}` : (u.full_name || 'VIP Aviator Pilot');
+      }
+    } catch {
+      // Fallback to default pilot label
+    }
+
+    const text =
+      `✈️ <b>SONIC AVIATOR BIG CASHOUT!</b> 🚀🔥\n\n` +
+      `👑 <b>Pilot:</b> ${winnerLabel}\n` +
+      `💰 <b>Cashout:</b> <b>+${params.amount.toFixed(2)} ETB</b> (${params.multiplier.toFixed(2)}x)\n` +
+      `🎯 <b>Stake:</b> ${params.betAmount.toFixed(2)} ETB\n` +
+      `🎲 <b>Flight Round:</b> #${params.roundNumber}\n\n` +
+      `⚡ <i>New takeoff every 6 seconds! Tap below to fly &amp; cash out live!</i>`;
+
+    const meRes = await this.getMe();
+    const botUser = meRes.result?.username || 'sonicbingobot';
+    const aviatorUrl = `https://t.me/${botUser}/play?startapp=aviator`;
+
+    try {
+      await this.sendMessage(cfg.channelId, text, {
+        inlineKeyboard: [[{ text: '✈️ Fly Aviator Now!', url: aviatorUrl }]],
+        disablePreview: true
+      });
+      console.log(`✈️ [Telegram Aviator Winner Posted] ${winnerLabel} won ${params.amount} ETB at ${params.multiplier}x (Round #${params.roundNumber})`);
+    } catch (e) {
+      console.warn('Failed to announce Aviator winner on Telegram channel:', e);
     }
   }
 
