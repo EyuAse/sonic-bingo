@@ -11,6 +11,7 @@ import { adminPlayersRouter } from './admin_players.ts';
 import { adminRewardsRouter } from './admin_rewards.ts';
 import { adminCashflowRouter } from './admin_cashflow.ts';
 import { adminKenoRouter } from './admin_keno.ts';
+import { adminBingoRouter } from './admin_bingo.ts';
 import { adminAffiliatesRouter } from './admin_affiliates.ts';
 
 const router = Router();
@@ -26,6 +27,9 @@ router.use('/cashflow', adminCashflowRouter);
 
 // Mount Dedicated Fast Keno Admin Router
 router.use('/keno', adminKenoRouter);
+
+// Mount Dedicated Bingo & All Games History Admin Router
+router.use('/bingo', adminBingoRouter);
 
 // Mount Dedicated Affiliate Manager Router
 router.use('/affiliates', adminAffiliatesRouter);

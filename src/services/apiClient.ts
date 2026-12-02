@@ -1949,6 +1949,144 @@ export const apiClient = {
       }>(res);
     },
 
+    async getBingoOverview(period: string = 'today') {
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/bingo/overview?period=${encodeURIComponent(period)}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        periodLabel: string;
+        rooms: Array<{
+          roomId: string;
+          name: string;
+          stakeAmount: number;
+          roundNumber: number;
+          phase: string;
+          countdown: number;
+          totalPot: number;
+          realPlayers: number;
+          botPlayers: number;
+          totalPlayers: number;
+        }>;
+        kpis: {
+          uniquePlayersCount: number;
+          totalRounds: number;
+          completedRounds: number;
+          ticketsCount: number;
+          wonTicketsCount: number;
+          lostTicketsCount: number;
+          activeTicketsCount: number;
+          totalTurnover: number;
+          totalPayouts: number;
+          totalPlatformFee: number;
+          netProfitLoss: number;
+        };
+        recentRounds: Array<{
+          id: string;
+          roomId: string;
+          roundNumber: number;
+          phase: string;
+          ballsCalled: number;
+          ticketsCount: number;
+          uniquePlayers: number;
+          totalPot: number;
+          platformFee: number;
+          winnerPayout: number;
+          winnerNames: string[];
+          settledAt: string;
+        }>;
+      }>(res);
+    },
+
+    async getBingoRounds(params?: { page?: number; limit?: number; room?: string; search?: string }) {
+      const q = new URLSearchParams();
+      if (params?.page) q.set('page', String(params.page));
+      if (params?.limit) q.set('limit', String(params.limit));
+      if (params?.room) q.set('room', params.room);
+      if (params?.search) q.set('search', params.search);
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/bingo/rounds?${q.toString()}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        rounds: any[];
+        totalCount: number;
+        page: number;
+        totalPages: number;
+      }>(res);
+    },
+
+    async getBingoTickets(params?: { page?: number; limit?: number; status?: string; room?: string; search?: string }) {
+      const q = new URLSearchParams();
+      if (params?.page) q.set('page', String(params.page));
+      if (params?.limit) q.set('limit', String(params.limit));
+      if (params?.status) q.set('status', params.status);
+      if (params?.room) q.set('room', params.room);
+      if (params?.search) q.set('search', params.search);
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/bingo/tickets?${q.toString()}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        tickets: any[];
+        totalCount: number;
+        page: number;
+        totalPages: number;
+      }>(res);
+    },
+
+    async getAllGamesHistory(params?: {
+      game?: string;
+      period?: string;
+      status?: string;
+      search?: string;
+      page?: number;
+      limit?: number;
+    }) {
+      const q = new URLSearchParams();
+      if (params?.game) q.set('game', params.game);
+      if (params?.period) q.set('period', params.period);
+      if (params?.status) q.set('status', params.status);
+      if (params?.search) q.set('search', params.search);
+      if (params?.page) q.set('page', String(params.page));
+      if (params?.limit) q.set('limit', String(params.limit));
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/bingo/all-games?${q.toString()}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        periodLabel: string;
+        kpis: {
+          totalTickets: number;
+          bingoCount: number;
+          kenoCount: number;
+          totalWagered: number;
+          totalPayout: number;
+          houseProfit: number;
+        };
+        items: Array<{
+          id: string;
+          gameType: 'bingo' | 'keno';
+          roundNumber: number;
+          channel: string;
+          detail: string;
+          betAmount: number;
+          payoutAmount: number;
+          status: string;
+          createdAt: string;
+          playerName: string;
+          playerPhone: string;
+        }>;
+        totalCount: number;
+        page: number;
+        totalPages: number;
+      }>(res);
+    },
+
     async getKenoOverview(period: string = 'today') {
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/keno/overview?period=${encodeURIComponent(period)}`, {

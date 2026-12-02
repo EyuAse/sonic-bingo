@@ -8,6 +8,8 @@ import { CashflowDesk } from '../components/admin/CashflowDesk.tsx';
 import { CashierDesk } from '../components/admin/CashierDesk.tsx';
 import { PlayerAccountsDesk } from '../components/admin/PlayerAccountsDesk.tsx';
 import { CartelasDesk } from '../components/admin/CartelasDesk.tsx';
+import { BingoAdminDesk } from '../components/admin/BingoAdminDesk.tsx';
+import { AllGamesHistoryDesk } from '../components/admin/AllGamesHistoryDesk.tsx';
 import { KenoAdminDesk } from '../components/admin/KenoAdminDesk.tsx';
 import { TelegramBotDesk } from '../components/admin/TelegramBotDesk.tsx';
 import { BotEngineControllerDesk } from '../components/admin/BotEngineControllerDesk.tsx';
@@ -35,6 +37,9 @@ const TAB_TITLES: Record<AdminTab, string> = {
   'bot-engine': '🎚️ Bot Engine (0-50)',
   'bot-players': '🤖 Bot Player Accounts',
   cartelas: '🗂️ 600 Cards',
+  'bingo-dashboard': '🔴 Bingo Dashboard',
+  'bingo-ledger': '🎟️ Bingo Rounds & Tickets',
+  'all-games': '🎮 All Games History',
   'keno-dashboard': '🎱 Keno Dashboard',
   'keno-ledger': '🎟️ Keno Rounds & Tickets',
   'telegram-bot': '📢 Telegram Bot',
@@ -74,6 +79,9 @@ export const AdminPage: React.FC = () => {
     activeTab === 'agent-payouts' ||
     activeTab === 'jackpots' ||
     activeTab === 'cartelas' ||
+    activeTab === 'bingo-dashboard' ||
+    activeTab === 'bingo-ledger' ||
+    activeTab === 'all-games' ||
     activeTab === 'keno-dashboard' ||
     activeTab === 'keno-ledger' ||
     activeTab === 'bot-engine' ||
@@ -289,6 +297,15 @@ export const AdminPage: React.FC = () => {
 
           {/* TAB 6: 600 SERIAL CARTELA CARDS LIBRARY */}
           {activeTab === 'cartelas' && <CartelasDesk />}
+
+          {/* TAB 6a: BINGO ADMIN DASHBOARD, LEDGER & ALL GAMES HISTORY */}
+          {activeTab === 'bingo-dashboard' && (
+            <BingoAdminDesk view="dashboard" onNavigateView={setActiveTab} />
+          )}
+          {activeTab === 'bingo-ledger' && (
+            <BingoAdminDesk view="ledger" onNavigateView={setActiveTab} />
+          )}
+          {activeTab === 'all-games' && <AllGamesHistoryDesk />}
 
           {/* TAB 6b: FAST KENO ADMIN DASHBOARD & LEDGER */}
           {activeTab === 'keno-dashboard' && (

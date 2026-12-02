@@ -9,6 +9,9 @@ export type AdminTab =
   | 'users'
   | 'bot-engine'
   | 'bot-players'
+  | 'bingo-dashboard'
+  | 'bingo-ledger'
+  | 'all-games'
   | 'cartelas'
   | 'keno-dashboard'
   | 'keno-ledger'
@@ -122,6 +125,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       label: 'Bingo Game',
       iconPath: IC.room,
       subItems: [
+        { id: 'bingo-dashboard', label: 'Bingo Dashboard', statusTag: 'Live' },
+        { id: 'bingo-ledger', label: 'Rounds & Tickets', statusTag: 'Audit' },
         { id: 'cartelas', label: 'Cartelas', statusTag: '600' }
       ]
     },
@@ -133,6 +138,13 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
         { id: 'keno-dashboard', label: 'Keno Dashboard', statusTag: 'Live' },
         { id: 'keno-ledger', label: 'Rounds & Tickets', statusTag: 'Audit' }
       ]
+    },
+    {
+      id: 'all-games',
+      label: 'All Games History',
+      iconPath: IC.cf,
+      directTab: 'all-games',
+      badge: 'Unified'
     },
     {
       id: 'bot',
