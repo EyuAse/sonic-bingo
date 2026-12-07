@@ -23,7 +23,7 @@ interface ReferredFriend {
 export const AffiliatePage: React.FC = () => {
   const { switchPage, showToast } = useApp();
   const { user } = useAuth();
-  const { balance, bonus, coins, redeemCoins } = useWallet();
+  const { balance, bonus, coins, redeemCoins, refreshBalance } = useWallet();
   const { lang } = useLanguage();
   const { registerBonus, referralBonusRate } = useAdmin();
   const { jackpotPool, refreshJackpotPool } = useBingo();
@@ -35,7 +35,80 @@ export const AffiliatePage: React.FC = () => {
   const effectiveJackpot = (typeof jackpotPool === 'number' && jackpotPool > 0) ? jackpotPool : 480;
 
   const [isRedeemingCoins, setIsRedeemingCoins] = useState(false);
-  const [activeRewardTab, setActiveRewardTab] = useState<'reward' | 'jackpot' | 'invite'>('reward');
+  const [activeRewardTab, setActiveRewardTab] = useState<'reward' | 'jackpot' | 'invite' | 'transfer'>('reward');
+
+  // Transfer Fund State
+  const [transferSearchQuery, setTransferSearchQuery] = useState('');
+  const [transferResults, setTransferResults] = useState<Array<{ id: string; fullName: string; telegramUsername: string | null }>>([]);
+  const [isSearchingTransfer, setIsSearchingTransfer] = useState(false);
+  const [selectedRecipient, setSelectedRecipient] = useState<{ id: string; fullName: string; telegramUsername: string | null } | null>(null);
+  const [transferAmount, setTransferAmount] = useState('');
+  const [isTransferring, setIsTransferring] = useState(false);
+
+  useEffect(() => {
+    const q = transferSearchQuery.trim().replace(/^@+/, '');
+    if (activeRewardTab !== 'transfer' || q.length < 2) {
+      setTransferResults([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        setIsSearchingTransfer(true);
+        const res = await apiClient.wallet.searchTransferRecipients(q);
+        if (!cancelled && res.success) {
+          setTransferResults(res.users || []);
+        }
+      } catch (err) {
+        if (!cancelled) setTransferResults([]);
+      } finally {
+        if (!cancelled) setIsSearchingTransfer(false);
+      }
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [transferSearchQuery, activeRewardTab]);
+
+  const handleConfirmTransfer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRecipient) {
+      showToast(lang === 'am' ? '⚠️ እባክዎ ተቀባይ ይምረጡ' : '⚠️ Please select a recipient player');
+      return;
+    }
+    const amt = Number(transferAmount);
+    if (!Number.isFinite(amt) || amt < 10 || amt > 5000) {
+      showToast(lang === 'am' ? '⚠️ የማስተላለፊያ መጠን ከ 10 እስከ 5,000 ብር መሆን አለበት' : '⚠️ Transfer amount must be between 10 and 5,000 ETB');
+      return;
+    }
+    if (amt > balance) {
+      showToast(lang === 'am' ? '⚠️ በቂ የጥሬ ገንዘብ ቀሪ ሂሳብ የለም' : '⚠️ Insufficient cash balance for transfer');
+      return;
+    }
+    try {
+      setIsTransferring(true);
+      const res = await apiClient.wallet.transferFunds({
+        recipientId: selectedRecipient.id,
+        amount: amt
+      });
+      if (res.success) {
+        telegramService.triggerHaptic('medium');
+        showToast(`✅ ${res.message || 'Transfer completed!'}`);
+        setTransferAmount('');
+        setSelectedRecipient(null);
+        setTransferSearchQuery('');
+        setTransferResults([]);
+        await refreshBalance?.();
+      } else {
+        showToast(`❌ ${res.error || 'Transfer failed'}`);
+      }
+    } catch (err: any) {
+      showToast(`❌ ${err?.message || 'Transfer failed'}`);
+    } finally {
+      setIsTransferring(false);
+    }
+  };
 
   const [referralData, setReferralData] = useState<{
     referralCode: string;
@@ -169,6 +242,17 @@ export const AffiliatePage: React.FC = () => {
           }}
         >
           {lang === 'am' ? 'ጓደኞችን ይጋብዙ' : 'Invite friends'}
+        </button>
+
+        <button
+          type="button"
+          className={`rewards-subnav-tab ${activeRewardTab === 'transfer' ? 'active' : ''}`}
+          onClick={() => {
+            telegramService.triggerHaptic('light');
+            setActiveRewardTab('transfer');
+          }}
+        >
+          {lang === 'am' ? 'ገንዘብ ያስተላልፉ' : 'Transfer Fund'}
         </button>
       </nav>
 
@@ -365,6 +449,235 @@ export const AffiliatePage: React.FC = () => {
         {activeRewardTab === 'jackpot' && (
           <div className="grand-jackpot-page-container">
             <GrandJackpotContent active={activeRewardTab === 'jackpot'} mode="page" />
+          </div>
+        )}
+
+        {/* PAGE 4: TRANSFER FUND SUB-PAGE (Search by Telegram @username -> Send to Bonus Balance) */}
+        {activeRewardTab === 'transfer' && (
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: '20px',
+              border: '1px solid #e2e8f0',
+              padding: '18px 16px',
+              boxShadow: '0 6px 20px rgba(15, 23, 42, 0.06)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '14px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <div>
+                <h2 style={{ margin: 0, fontSize: '17px', fontWeight: 900, color: '#0f172a' }}>
+                  {lang === 'am' ? 'ገንዘብ ማስተላለፊያ' : 'Transfer Fund'}
+                </h2>
+                <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#64748b' }}>
+                  {lang === 'am'
+                    ? 'በቴሌግራም መለያ ስም (@username) ተጫዋች ፈልገው ወደ ቦነስ ሂሳባቸው ያስተላልፉ።'
+                    : 'Search a player by Telegram @username and send funds to their Bonus Balance.'}
+                </p>
+              </div>
+              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                <div style={{ fontSize: '10px', fontWeight: 700, color: '#64748b' }}>
+                  {lang === 'am' ? 'ያለዎት ካሽ' : 'CASH BALANCE'}
+                </div>
+                <div style={{ fontSize: '14px', fontWeight: 900, color: '#059669' }}>
+                  {balance.toFixed(2)} ETB
+                </div>
+              </div>
+            </div>
+
+            <div
+              style={{
+                background: '#fffbeb',
+                border: '1px solid #fde68a',
+                borderRadius: '12px',
+                padding: '10px 12px',
+                fontSize: '12px',
+                fontWeight: 600,
+                color: '#92400e',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px'
+              }}
+            >
+              <i className="fa-solid fa-circle-info"></i>
+              <span>
+                {lang === 'am'
+                  ? 'የሚላከው ገንዘብ ወደ ተቀባዩ ቦነስ ሂሳብ (መጫወቻ ብቻ፣ የማይወጣ) ይገባል።'
+                  : 'Transferred funds go to the recipient’s Bonus Balance (playable only, non-withdrawable).'}
+              </span>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
+                {lang === 'am' ? '1. ተጫዋች በቴሌግራም @username ይፈልጉ' : '1. Search Player by Telegram @username'}
+              </label>
+              <div style={{ position: 'relative' }}>
+                <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#64748b', fontWeight: 800 }}>@</span>
+                <input
+                  type="text"
+                  value={transferSearchQuery}
+                  onChange={(e) => {
+                    setTransferSearchQuery(e.target.value);
+                    if (selectedRecipient) setSelectedRecipient(null);
+                  }}
+                  placeholder={lang === 'am' ? 'የቴሌግራም ስም ያስገቡ (ለምሳሌ EyuAse)' : 'Enter Telegram username or name...'}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px 10px 28px',
+                    borderRadius: '12px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '14px',
+                    fontWeight: 600,
+                    color: '#0f172a',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              {isSearchingTransfer && (
+                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '8px' }}>
+                  <i className="fa-solid fa-spinner fa-spin" style={{ marginRight: '6px' }}></i>
+                  {lang === 'am' ? 'በመፈለግ ላይ...' : 'Searching players...'}
+                </div>
+              )}
+
+              {!isSearchingTransfer && transferResults.length > 0 && !selectedRecipient && (
+                <div style={{ marginTop: '8px', border: '1px solid #e2e8f0', borderRadius: '12px', overflow: 'hidden' }}>
+                  {transferResults.map((u) => (
+                    <button
+                      key={u.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedRecipient(u);
+                        setTransferSearchQuery(u.telegramUsername ? `@${u.telegramUsername}` : u.fullName);
+                      }}
+                      style={{
+                        width: '100%',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        padding: '10px 12px',
+                        background: '#f8fafc',
+                        border: 'none',
+                        borderBottom: '1px solid #e2e8f0',
+                        cursor: 'pointer',
+                        textAlign: 'left'
+                      }}
+                    >
+                      <div>
+                        <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
+                          {u.telegramUsername ? `@${u.telegramUsername}` : u.fullName}
+                        </div>
+                        {u.telegramUsername && (
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>{u.fullName}</div>
+                        )}
+                      </div>
+                      <span style={{ fontSize: '11px', fontWeight: 800, color: '#0284c7' }}>
+                        {lang === 'am' ? 'ምረጥ' : 'Select'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!isSearchingTransfer && transferSearchQuery.trim().replace(/^@+/, '').length >= 2 && transferResults.length === 0 && !selectedRecipient && (
+                <div style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600, marginTop: '8px' }}>
+                  {lang === 'am' ? 'ምንም የተመዘገበ ተጫዋች አልተገኘም።' : 'No registered player found matching that username.'}
+                </div>
+              )}
+
+              {selectedRecipient && (
+                <div
+                  style={{
+                    marginTop: '8px',
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    background: '#ecfdf5',
+                    border: '1px solid #a7f3d0',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between'
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: '12px', fontWeight: 800, color: '#065f46' }}>
+                      ✓ {selectedRecipient.telegramUsername ? `@${selectedRecipient.telegramUsername}` : selectedRecipient.fullName}
+                    </div>
+                    <div style={{ fontSize: '11px', color: '#047857' }}>{selectedRecipient.fullName}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedRecipient(null);
+                      setTransferSearchQuery('');
+                    }}
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      color: '#065f46',
+                      fontSize: '12px',
+                      fontWeight: 700,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {lang === 'am' ? 'ቀይር' : 'Change'}
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleConfirmTransfer} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
+                  {lang === 'am' ? '2. የሚላከው መጠን (ETB)' : '2. Amount to Transfer (ETB)'}
+                </label>
+                <input
+                  type="number"
+                  min="10"
+                  max="5000"
+                  step="1"
+                  value={transferAmount}
+                  onChange={(e) => setTransferAmount(e.target.value)}
+                  placeholder="10 - 5000"
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '12px',
+                    border: '1px solid #cbd5e1',
+                    fontSize: '15px',
+                    fontWeight: 700,
+                    color: '#0f172a',
+                    boxSizing: 'border-box'
+                  }}
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={!selectedRecipient || isTransferring || !transferAmount || Number(transferAmount) < 10}
+                style={{
+                  width: '100%',
+                  padding: '12px',
+                  borderRadius: '14px',
+                  border: 'none',
+                  background: (!selectedRecipient || isTransferring || !transferAmount || Number(transferAmount) < 10)
+                    ? '#cbd5e1'
+                    : 'linear-gradient(135deg, #059669 0%, #10b981 100%)',
+                  color: '#ffffff',
+                  fontSize: '14px',
+                  fontWeight: 900,
+                  cursor: (!selectedRecipient || isTransferring || !transferAmount || Number(transferAmount) < 10)
+                    ? 'not-allowed'
+                    : 'pointer'
+                }}
+              >
+                {isTransferring
+                  ? (lang === 'am' ? 'በመላክ ላይ...' : 'Transferring...')
+                  : (lang === 'am' ? 'ማስተላለፍን አረጋግጥ' : 'Confirm Transfer')}
+              </button>
+            </form>
           </div>
         )}
 

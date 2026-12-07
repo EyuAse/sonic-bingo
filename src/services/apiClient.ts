@@ -480,6 +480,36 @@ export const apiClient = {
       }>(res);
     },
 
+    async searchTransferRecipients(q: string) {
+      const res = await fetch(`${API_BASE}/wallet/transfer/search-users?q=${encodeURIComponent(q)}`, {
+        headers: { ...getAuthHeader() }
+      });
+      return handleResponse<{
+        success: boolean;
+        users: Array<{ id: string; fullName: string; telegramUsername: string | null }>;
+        error?: string;
+      }>(res);
+    },
+
+    async transferFunds(payload: { recipientId: string; amount: number }) {
+      const res = await fetch(`${API_BASE}/wallet/transfer`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getAuthHeader()
+        },
+        body: JSON.stringify(payload)
+      });
+      return handleResponse<{
+        success: boolean;
+        message?: string;
+        newBalance?: number;
+        newBonus?: number;
+        txRef?: string;
+        error?: string;
+      }>(res);
+    },
+
     async cancelWithdrawal(requestId: string | number) {
       const res = await fetch(`${API_BASE}/wallet/cancel-withdrawal`, {
         method: 'POST',

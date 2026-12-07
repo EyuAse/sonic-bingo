@@ -648,6 +648,9 @@ export const DepositPage: React.FC<DepositPageProps> = ({ initialTab = 'deposit'
         senderPhoneInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         senderPhoneInputRef.current?.focus();
       }
+      if (errMsg.toLowerCase().includes('pending deposit')) {
+        await refreshPendingRequests();
+      }
       showToast(`❌ ${errMsg}`);
     } finally {
       setIsSubmittingAgentDeposit(false);
@@ -891,13 +894,6 @@ export const DepositPage: React.FC<DepositPageProps> = ({ initialTab = 'deposit'
                       >
                         <i className="fa-solid fa-rotate"></i>
                         <span>{lang === 'am' ? 'ሁኔታውን ያድሱ' : 'Refresh Status'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="sonic-waiting-cancel-link"
-                        onClick={handleDismissPendingDeposit}
-                      >
-                        {lang === 'am' ? 'ይቅር / አዲስ ፎርም ክፈት' : 'Cancel / Open New Form'}
                       </button>
                     </>
                   )}

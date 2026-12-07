@@ -454,10 +454,27 @@ export const WithdrawalsQueueDesk: React.FC<WithdrawalsQueueDeskProps> = ({
                   <span style={{ color: 'var(--mute)' }}>
                     {activeItem.method === 'CBE' ? 'Account number' : 'Phone number'}
                   </span>
-                  <b>
+                  <b style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
                     <code style={{ background: 'var(--chip)', padding: '2px 8px', borderRadius: '8px', fontSize: '13px' }}>
                       {activeItem.accountPhone}
                     </code>
+                    <button
+                      type="button"
+                      onClick={() => navigator.clipboard?.writeText(activeItem.accountPhone)}
+                      title="Copy number"
+                      style={{
+                        border: '1px solid var(--border, #cbd5e1)',
+                        background: 'var(--chip, #f8fafc)',
+                        color: 'inherit',
+                        borderRadius: '6px',
+                        padding: '2px 8px',
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Copy
+                    </button>
                   </b>
                 </div>
                 <div className="w-lg">

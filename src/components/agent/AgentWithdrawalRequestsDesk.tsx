@@ -538,8 +538,30 @@ export const AgentWithdrawalRequestsDesk: React.FC<AgentWithdrawalRequestsDeskPr
                         <div style={{ fontWeight: 800, fontSize: '15px', color: '#0f172a' }}>
                           {req.playerName || req.username || `Player #${req.playerId?.slice(0, 6)}`}
                         </div>
-                        <div style={{ fontSize: '12px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                        <div style={{ fontSize: '12px', color: '#64748b', display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px', flexWrap: 'wrap' }}>
                           <span>📱 {req.playerPhone || 'N/A'}</span>
+                          {req.playerPhone && (
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(req.playerPhone, 'Phone Number')}
+                              title="Copy player phone number"
+                              style={{
+                                border: '1px solid #cbd5e1',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                borderRadius: '6px',
+                                padding: '2px 7px',
+                                fontSize: '11px',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px'
+                              }}
+                            >
+                              <i className="fa-regular fa-copy"></i> Copy
+                            </button>
+                          )}
                           <span style={{ color: '#10b981', fontWeight: 700 }}>🟢 Verified ✓</span>
                         </div>
                       </div>
@@ -768,7 +790,28 @@ export const AgentWithdrawalRequestsDesk: React.FC<AgentWithdrawalRequestsDeskPr
                       </td>
                       <td style={{ padding: '14px 18px', fontWeight: 700, color: '#0f172a' }}>
                         <div>{req.playerName || req.username || `Player #${req.playerId?.slice(0, 6)}`}</div>
-                        {req.playerPhone && <div style={{ fontSize: '11px', color: '#64748b' }}>{req.playerPhone}</div>}
+                        {req.playerPhone && (
+                          <div style={{ fontSize: '11px', color: '#64748b', display: 'inline-flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
+                            <span>{req.playerPhone}</span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopy(req.playerPhone, 'Phone Number')}
+                              title="Copy player phone number"
+                              style={{
+                                border: '1px solid #cbd5e1',
+                                background: '#f8fafc',
+                                color: '#334155',
+                                borderRadius: '5px',
+                                padding: '1px 6px',
+                                fontSize: '10px',
+                                fontWeight: 700,
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <i className="fa-regular fa-copy"></i> Copy
+                            </button>
+                          </div>
+                        )}
                       </td>
                       <td style={{ padding: '14px 18px', fontWeight: 900, color: '#0f172a', fontSize: '15px' }}>
                         {Number(req.amount).toFixed(2)} ETB

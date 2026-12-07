@@ -1646,6 +1646,38 @@ router.post('/deposit-via-agent', requireAuth, async (req: AuthenticatedRequest,
       });
     }
 
+    // 1b. Pending Deposit Lock: block duplicate deposit until the existing pending request is approved or rejected
+    const pendingRes = await query(
+      `SELECT adr.id, adr.amount, adr.payment_method, adr.transaction_code, adr.status, adr.created_at,
+              ap.agent_code, ap.telebirr_name, u.full_name as agent_full_name, u.telegram_username
+       FROM agent_deposit_requests adr
+       JOIN agent_profiles ap ON adr.agent_id = ap.id
+       JOIN users u ON ap.user_id = u.id
+       WHERE adr.player_id = $1 AND adr.status = 'pending'
+       ORDER BY adr.created_at DESC
+       LIMIT 1`,
+      [userId]
+    );
+    if (pendingRes.rows.length > 0) {
+      const p = pendingRes.rows[0];
+      return res.status(409).json({
+        success: false,
+        code: 'PENDING_DEPOSIT_EXISTS',
+        error: `You already have a pending deposit (${p.transaction_code}) waiting for approval. Please wait until it is approved or rejected.`,
+        pendingRequest: {
+          id: p.id,
+          amount: parseFloat(p.amount),
+          paymentMethod: p.payment_method,
+          transactionCode: p.transaction_code,
+          status: p.status,
+          agentCode: p.agent_code,
+          agentDisplayName: p.telebirr_name || p.agent_full_name || `Sonic Agent #${p.agent_code}`,
+          agentTelegramUsername: p.telegram_username ? String(p.telegram_username).trim().replace(/^@+/, '') : null,
+          createdAt: p.created_at
+        }
+      });
+    }
+
     // 2. Check for duplicate pending or approved transaction code
     const duplicateCheck = await query(
       `SELECT id, status FROM agent_deposit_requests WHERE transaction_code = $1 AND status IN ('pending', 'approved') LIMIT 1`,
@@ -2256,6 +2288,222 @@ router.post('/cancel-withdrawal', requireAuth, async (req: AuthenticatedRequest,
   } catch (error: any) {
     console.error('❌ [Wallet Cancel Withdrawal Error]:', error);
     return res.status(400).json({ success: false, error: error.message || 'Failed to cancel withdrawal request' });
+  }
+});
+
+/**
+ * GET /api/wallet/transfer/search-users?q=...
+ * Search registered players by Telegram @username or name for Rewards Fund Transfer.
+ */
+router.get('/transfer/search-users', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const senderId = req.user!.id;
+    const rawQ = String(req.query.q || '').trim().replace(/^@+/, '');
+
+    if (rawQ.length < 2) {
+      return res.json({ success: true, users: [] });
+    }
+
+    const pattern = `%${rawQ}%`;
+    const usersRes = await query(
+      `SELECT id, full_name, telegram_username
+       FROM users
+       WHERE id <> $1
+         AND COALESCE(is_bot, false) = false
+         AND (
+           telegram_username ILIKE $2
+           OR full_name ILIKE $2
+         )
+       ORDER BY
+         CASE WHEN LOWER(COALESCE(telegram_username, '')) = LOWER($3) THEN 0 ELSE 1 END,
+         created_at DESC
+       LIMIT 10`,
+      [senderId, pattern, rawQ]
+    );
+
+    return res.json({
+      success: true,
+      users: usersRes.rows.map((u: any) => ({
+        id: u.id,
+        fullName: u.full_name || 'Sonic Player',
+        telegramUsername: u.telegram_username ? String(u.telegram_username).trim().replace(/^@+/, '') : null
+      }))
+    });
+  } catch (error: any) {
+    console.error('❌ [Wallet Transfer Search Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to search players' });
+  }
+});
+
+/**
+ * POST /api/wallet/transfer
+ * Transfer funds from sender's real balance (wallets.balance) to recipient's non-withdrawable bonus balance (wallets.bonus).
+ */
+router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => {
+  try {
+    const senderId = req.user!.id;
+    const { recipientId, amount } = req.body || {};
+
+    if (!recipientId || typeof recipientId !== 'string') {
+      return res.status(400).json({ success: false, error: 'Please select a valid recipient player.' });
+    }
+    if (recipientId === senderId) {
+      return res.status(400).json({ success: false, error: 'You cannot transfer funds to yourself.' });
+    }
+
+    const numAmount = Number(amount);
+    if (!Number.isFinite(numAmount) || numAmount < 10 || numAmount > 5000) {
+      return res.status(400).json({ success: false, error: 'Transfer amount must be between 10 and 5,000 ETB.' });
+    }
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS fund_transfers (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        sender_id UUID NOT NULL REFERENCES users(id),
+        recipient_id UUID NOT NULL REFERENCES users(id),
+        recipient_username VARCHAR(100),
+        amount NUMERIC(12, 2) NOT NULL,
+        credited_wallet VARCHAR(32) NOT NULL DEFAULT 'bonus_balance',
+        status VARCHAR(20) NOT NULL DEFAULT 'completed',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      )
+    `);
+
+    const result = await withTransaction(async (client) => {
+      const recipientRes = await client.query(
+        `SELECT id, full_name, telegram_username, COALESCE(is_bot, false) AS is_bot
+         FROM users WHERE id = $1 LIMIT 1`,
+        [recipientId]
+      );
+      if (recipientRes.rows.length === 0 || recipientRes.rows[0].is_bot) {
+        throw new Error('Recipient player account not found.');
+      }
+      const recipient = recipientRes.rows[0];
+
+      // Lock both wallets in deterministic order to prevent deadlocks
+      const lockOrder = [senderId, recipientId].sort();
+      for (const uid of lockOrder) {
+        await client.query(`SELECT user_id FROM wallets WHERE user_id = $1 FOR UPDATE`, [uid]);
+      }
+
+      const senderWalletRes = await client.query(
+        `SELECT balance, bonus FROM wallets WHERE user_id = $1`,
+        [senderId]
+      );
+      if (senderWalletRes.rows.length === 0) {
+        throw new Error('Sender wallet not found.');
+      }
+
+      const senderRealBalance = parseFloat(senderWalletRes.rows[0].balance || '0');
+      if (senderRealBalance < numAmount) {
+        throw new Error(`Insufficient cash balance (${senderRealBalance.toFixed(2)} ETB available).`);
+      }
+
+      const recipientWalletRes = await client.query(
+        `SELECT balance, bonus FROM wallets WHERE user_id = $1`,
+        [recipientId]
+      );
+      if (recipientWalletRes.rows.length === 0) {
+        throw new Error('Recipient wallet not found.');
+      }
+
+      const updatedSender = await client.query(
+        `UPDATE wallets
+         SET balance = balance - $1, updated_at = NOW()
+         WHERE user_id = $2
+         RETURNING balance, bonus`,
+        [numAmount, senderId]
+      );
+
+      const updatedRecipient = await client.query(
+        `UPDATE wallets
+         SET bonus = bonus + $1, updated_at = NOW()
+         WHERE user_id = $2
+         RETURNING balance, bonus`,
+        [numAmount, recipientId]
+      );
+
+      const txRef = `TRF-${Date.now().toString().slice(-8)}`;
+      const cleanRecipientUsername = recipient.telegram_username
+        ? String(recipient.telegram_username).trim().replace(/^@+/, '')
+        : null;
+
+      await client.query(
+        `INSERT INTO fund_transfers (sender_id, recipient_id, recipient_username, amount, credited_wallet, status)
+         VALUES ($1, $2, $3, $4, 'bonus_balance', 'completed')`,
+        [senderId, recipientId, cleanRecipientUsername, numAmount]
+      );
+
+      const newSenderBalance = parseFloat(updatedSender.rows[0].balance || '0');
+      const newSenderBonus = parseFloat(updatedSender.rows[0].bonus || '0');
+      const newRecipientBalance = parseFloat(updatedRecipient.rows[0].balance || '0');
+      const newRecipientBonus = parseFloat(updatedRecipient.rows[0].bonus || '0');
+
+      await client.query(
+        `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, payment_method, description)
+         VALUES ($1, 'admin_adjustment', $2, $3, $4, 'completed', 'Rewards Transfer', $5)`,
+        [
+          senderId,
+          numAmount,
+          newSenderBalance,
+          `${txRef}-OUT`,
+          `Transferred ${numAmount.toFixed(2)} ETB to ${cleanRecipientUsername ? `@${cleanRecipientUsername}` : recipient.full_name} (Bonus Balance)`
+        ]
+      );
+
+      await client.query(
+        `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, payment_method, description)
+         VALUES ($1, 'bonus', $2, $3, $4, 'completed', 'Rewards Transfer', $5)`,
+        [
+          recipientId,
+          numAmount,
+          newRecipientBalance + newRecipientBonus,
+          `${txRef}-IN`,
+          `Received ${numAmount.toFixed(2)} ETB Bonus Transfer`
+        ]
+      );
+
+      return {
+        txRef,
+        recipientName: recipient.full_name || 'Player',
+        recipientUsername: cleanRecipientUsername,
+        newSenderBalance,
+        newSenderBonus,
+        newRecipientBalance,
+        newRecipientBonus
+      };
+    });
+
+    const senderPayload = {
+      userId: senderId,
+      newBalance: result.newSenderBalance,
+      balance: result.newSenderBalance,
+      bonus: result.newSenderBonus,
+      type: 'fund_transfer_sent'
+    };
+    io.emit('user_balance_updated', senderPayload);
+    io.emit(`user_${senderId}_balance`, senderPayload);
+
+    const recipientPayload = {
+      userId: recipientId,
+      newBalance: result.newRecipientBalance,
+      balance: result.newRecipientBalance,
+      bonus: result.newRecipientBonus,
+      type: 'fund_transfer_received'
+    };
+    io.emit('user_balance_updated', recipientPayload);
+    io.emit(`user_${recipientId}_balance`, recipientPayload);
+
+    return res.json({
+      success: true,
+      message: `Transferred ${numAmount.toFixed(2)} ETB to ${result.recipientUsername ? `@${result.recipientUsername}` : result.recipientName}'s Bonus Balance.`,
+      newBalance: result.newSenderBalance,
+      newBonus: result.newSenderBonus,
+      txRef: result.txRef
+    });
+  } catch (error: any) {
+    console.error('❌ [Wallet Transfer Error]:', error);
+    return res.status(400).json({ success: false, error: error.message || 'Fund transfer failed' });
   }
 });
 
