@@ -73,7 +73,7 @@ export const DepositPage: React.FC<DepositPageProps> = ({ initialTab = 'deposit'
     isOnline: boolean;
     avgApprovalMinutes: number;
   } | null>(null);
-  const [agentDepositAmount, setAgentDepositAmount] = useState<number>(100);
+  const [agentDepositAmount, setAgentDepositAmount] = useState<number>(0);
   const [copiedText, setCopiedText] = useState<string | null>(null);
   const [agentPaymentRail, setAgentPaymentRail] = useState<'Telebirr' | 'M-Pesa'>('Telebirr');
   const [agentSenderPhone, setAgentSenderPhone] = useState<string>(() => user?.nationalPhone || user?.phone || '');
@@ -152,13 +152,15 @@ export const DepositPage: React.FC<DepositPageProps> = ({ initialTab = 'deposit'
     setAgentLoadError(null);
 
     const hasRailOnCurrent = rail === 'Telebirr'
-      ? Boolean(selectedAgent?.telebirrPhone)
-      : Boolean(selectedAgent?.mpesaPhone);
+      ? Boolean(selectedAgent?.telebirrPhone && (!selectedAgent?.supportedRails || selectedAgent.supportedRails.includes('Telebirr')))
+      : Boolean(selectedAgent?.mpesaPhone && (!selectedAgent?.supportedRails || selectedAgent.supportedRails.includes('M-Pesa')));
 
     if (hasRailOnCurrent) {
       return;
     }
 
+    // Clear incompatible agent immediately so a Telebirr-only agent cannot receive an M-Pesa request
+    setSelectedAgent(null);
     setIsLoadingAgents(true);
     try {
       const assignedRes = await apiClient.wallet.getAssignedAgent(undefined, undefined, rail);
@@ -557,6 +559,21 @@ export const DepositPage: React.FC<DepositPageProps> = ({ initialTab = 'deposit'
       showToast(lang === 'am' ? '⚠️ እባክዎ ኤጀንት ይምረጡ' : '⚠️ Please select a certified agent');
       return;
     }
+    const railAccount = agentPaymentRail === 'Telebirr'
+      ? (selectedAgent.telebirrPhone || (selectedAgent.supportedRails?.includes('Telebirr') ? selectedAgent.phone : '') || '')
+      : (selectedAgent.mpesaPhone || '');
+    const railSupported = selectedAgent.supportedRails
+      ? selectedAgent.supportedRails.includes(agentPaymentRail)
+      : Boolean(railAccount);
+    if (!railSupported || !railAccount) {
+      showToast(
+        lang === 'am'
+          ? `⚠️ የተመረጠው ኤጀንት ${agentPaymentRail} አይቀበልም፤ እባክዎ ኤጀንት ይቀይሩ`
+          : `⚠️ Selected agent does not support ${agentPaymentRail}. Switching to a compatible agent...`
+      );
+      handleSwitchDepositRail(agentPaymentRail);
+      return;
+    }
     if (agentDepositAmount < 50 || agentDepositAmount > 1500) {
       showToast(lang === 'am' ? '⚠️ የተቀማጭ መጠን ከ 50 እስከ 1,500 ብር መሆን አለበት' : '⚠️ Deposit amount must be between 50 and 1,500 ETB');
       return;
@@ -908,7 +925,7 @@ export const DepositPage: React.FC<DepositPageProps> = ({ initialTab = 'deposit'
                       value={agentDepositAmount || ''}
                       onChange={e => setAgentDepositAmount(Number(e.target.value))}
                       className="sonic-exact-amount-field"
-                      placeholder="100"
+                      placeholder=""
                       required
                     />
                   </div>

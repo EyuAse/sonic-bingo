@@ -3361,6 +3361,20 @@ export const apiClient = {
       }>(res);
     },
 
+    async updateTelegramUsername(telegramUsername: string) {
+      const res = await fetch(`${API_BASE}/agent/profile/telegram`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', ...getAgentAuthHeader() },
+        body: JSON.stringify({ telegramUsername })
+      });
+      return handleResponse<{
+        success: boolean;
+        telegramUsername: string | null;
+        message?: string;
+        error?: string;
+      }>(res);
+    },
+
     // Real-Time Official Platform Receiving Accounts (Only Active)
     async getOfficialAccounts() {
       const res = await fetch(`${API_BASE}/agent/official-accounts`, {

@@ -91,7 +91,7 @@ router.get('/profile', requireAgent, async (req: AuthenticatedRequest, res: Resp
     const userId = req.user!.id;
 
     const resProfile = await query(
-      `SELECT ap.*, u.full_name, u.phone
+      `SELECT ap.*, u.full_name, u.phone, u.telegram_username
        FROM agent_profiles ap
        JOIN users u ON ap.user_id = u.id
        WHERE ap.user_id = $1`,
@@ -121,12 +121,46 @@ router.get('/profile', requireAgent, async (req: AuthenticatedRequest, res: Resp
         targetMonthly: parseFloat(ap.target_monthly || '50000'),
         commissionRate: parseFloat(ap.commission_rate || '10.0'),
         status: ap.status,
+        telegramUsername: ap.telegram_username ? String(ap.telegram_username).trim().replace(/^@/, '') : null,
         inviteLink: `https://t.me/${(process.env.TELEGRAM_BOT_USERNAME || 'sonicbingobot').replace(/^@/, '')}?start=agent_${ap.agent_code}`
       }
     });
   } catch (error: any) {
     console.error('❌ [Agent Profile GET Error]:', error);
     return res.status(500).json({ success: false, error: 'Failed to retrieve agent profile' });
+  }
+});
+
+/**
+ * Update Agent Support Telegram @username
+ */
+router.put('/profile/telegram', requireAgent, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const userId = req.user!.id;
+    const raw = typeof req.body?.telegramUsername === 'string' ? req.body.telegramUsername.trim().replace(/^@+/, '') : '';
+
+    if (raw && !/^[a-zA-Z0-9_]{5,32}$/.test(raw)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Telegram username must be 5–32 characters (letters, numbers, or underscores only).'
+      });
+    }
+
+    await query(
+      `UPDATE users SET telegram_username = $1 WHERE id = $2`,
+      [raw || null, userId]
+    );
+
+    return res.json({
+      success: true,
+      telegramUsername: raw || null,
+      message: raw
+        ? `Support Telegram @${raw} saved! Players will see this link on Deposit.`
+        : 'Support Telegram username cleared.'
+    });
+  } catch (error: any) {
+    console.error('❌ [Agent Telegram Update Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to update Telegram username' });
   }
 });
 
@@ -1743,8 +1777,9 @@ router.put('/payment-accounts', requireAgent, async (req: AuthenticatedRequest, 
     // Validation
     if (isTelebirrActive && cleanTelebirrPhone) {
       const phoneDigits = cleanTelebirrPhone.replace(/\D/g, '');
-      if (phoneDigits.length < 9 || phoneDigits.length > 13) {
-        return res.status(400).json({ success: false, error: 'Please enter a valid 9 to 13-digit Telebirr phone number.' });
+      const isValidTelebirr = /^(09\d{8}|9\d{8}|2519\d{8})$/.test(phoneDigits);
+      if (!isValidTelebirr) {
+        return res.status(400).json({ success: false, error: 'Please enter a valid Ethio Telecom Telebirr number (starts with 09...).' });
       }
     }
 
@@ -1757,8 +1792,9 @@ router.put('/payment-accounts', requireAgent, async (req: AuthenticatedRequest, 
 
     if (isMpesaActive && cleanMpesaPhone) {
       const mpesaDigits = cleanMpesaPhone.replace(/\D/g, '');
-      if (mpesaDigits.length < 9 || mpesaDigits.length > 13) {
-        return res.status(400).json({ success: false, error: 'Please enter a valid Safaricom M-Pesa phone number.' });
+      const isValidMpesa = /^(07\d{8}|7\d{8}|2517\d{8})$/.test(mpesaDigits);
+      if (!isValidMpesa) {
+        return res.status(400).json({ success: false, error: 'Please enter a valid Safaricom M-Pesa number (starts with 07...).' });
       }
     }
 

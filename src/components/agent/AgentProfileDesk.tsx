@@ -41,6 +41,14 @@ export const AgentProfileDesk: React.FC<AgentProfileDeskProps> = ({
   const [confirmPin, setConfirmPin] = useState('');
   const [isUpdatingPin, setIsUpdatingPin] = useState(false);
 
+  // Telegram Support Username State
+  const [telegramUsername, setTelegramUsername] = useState<string>(profile?.telegramUsername || '');
+  const [isUpdatingTelegram, setIsUpdatingTelegram] = useState(false);
+
+  useEffect(() => {
+    setTelegramUsername(profile?.telegramUsername || '');
+  }, [profile?.telegramUsername]);
+
   // Password Visibility Toggles
   const [showCurrentPin, setShowCurrentPin] = useState(false);
   const [showNewPin, setShowNewPin] = useState(false);
@@ -112,6 +120,32 @@ export const AgentProfileDesk: React.FC<AgentProfileDeskProps> = ({
       showToast(`❌ ${err.message || 'Failed to update security PIN'}`);
     } finally {
       setIsUpdatingPin(false);
+    }
+  };
+
+  // Telegram Support @username Update Handler
+  const handleTelegramUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = telegramUsername.trim().replace(/^@+/, '');
+    if (cleaned && !/^[a-zA-Z0-9_]{5,32}$/.test(cleaned)) {
+      showToast('❌ Telegram username must be 5–32 characters (letters, numbers, underscores)');
+      return;
+    }
+
+    try {
+      setIsUpdatingTelegram(true);
+      const res = await apiClient.agent.updateTelegramUsername(cleaned);
+      if (res.success) {
+        setTelegramUsername(res.telegramUsername || '');
+        showToast(`✈️ ${res.message || 'Telegram support username saved!'}`);
+        if (onRefreshProfile) onRefreshProfile();
+      } else {
+        showToast(`❌ ${res.error || 'Failed to save Telegram username'}`);
+      }
+    } catch (err: any) {
+      showToast(`❌ ${err.message || 'Failed to save Telegram username'}`);
+    } finally {
+      setIsUpdatingTelegram(false);
     }
   };
 
@@ -691,6 +725,106 @@ export const AgentProfileDesk: React.FC<AgentProfileDeskProps> = ({
             <span>PIN is salted & hashed via bcrypt. Admins cannot view your PIN.</span>
           </div>
         </div>
+      </div>
+
+      {/* ====================================================================
+          2B. TELEGRAM SUPPORT HANDLE (PLAYER DEPOSIT SUPPORT)
+          ==================================================================== */}
+      <div
+        className="sonic-white-card"
+        style={{
+          borderRadius: '20px',
+          border: '1px solid #e2e8f0',
+          padding: '24px',
+          marginBottom: '24px',
+          boxShadow: '0 4px 18px rgba(0, 0, 0, 0.03)'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span
+              style={{
+                width: '32px',
+                height: '32px',
+                borderRadius: '10px',
+                background: '#e0f2fe',
+                color: '#0284c7',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: '15px'
+              }}
+            >
+              <i className="fa-brands fa-telegram"></i>
+            </span>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '16px', fontWeight: 900, color: '#0f172a' }}>
+                Telegram Deposit Support Handle
+              </h2>
+              <p style={{ margin: '2px 0 0', fontSize: '12px', color: '#64748b' }}>
+                Players assigned to you will see this Telegram link if their deposit needs manual help.
+              </p>
+            </div>
+          </div>
+          {telegramUsername.trim() && (
+            <a
+              href={`https://t.me/${telegramUsername.trim().replace(/^@+/, '')}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{
+                fontSize: '12px',
+                fontWeight: 700,
+                color: '#0284c7',
+                background: '#f0f9ff',
+                border: '1px solid #bae6fd',
+                borderRadius: '10px',
+                padding: '6px 12px',
+                textDecoration: 'none'
+              }}
+            >
+              t.me/{telegramUsername.trim().replace(/^@+/, '')}
+            </a>
+          )}
+        </div>
+
+        <form onSubmit={handleTelegramUpdate} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <div style={{ position: 'relative', flex: '1 1 240px' }}>
+            <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#64748b', fontWeight: 800 }}>@</span>
+            <input
+              type="text"
+              value={telegramUsername.replace(/^@+/, '')}
+              onChange={(e) => setTelegramUsername(e.target.value.replace(/^@+/, ''))}
+              placeholder="e.g. Tsinat_Support"
+              style={{
+                width: '100%',
+                padding: '10px 12px 10px 28px',
+                borderRadius: '12px',
+                border: '1px solid #cbd5e1',
+                fontSize: '14px',
+                fontWeight: 600,
+                color: '#0f172a',
+                boxSizing: 'border-box'
+              }}
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={isUpdatingTelegram}
+            style={{
+              padding: '10px 18px',
+              borderRadius: '12px',
+              border: 'none',
+              background: '#0284c7',
+              color: '#fff',
+              fontSize: '13px',
+              fontWeight: 800,
+              cursor: isUpdatingTelegram ? 'not-allowed' : 'pointer',
+              opacity: isUpdatingTelegram ? 0.7 : 1
+            }}
+          >
+            {isUpdatingTelegram ? 'Saving...' : 'Save Telegram'}
+          </button>
+        </form>
       </div>
 
       {/* ====================================================================
