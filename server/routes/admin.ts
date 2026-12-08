@@ -565,32 +565,7 @@ router.get('/cashier-ledger', requireAdmin, async (req: AuthenticatedRequest, re
           NULL as agent_cbe
         FROM deposit_requests dr
         JOIN users u ON dr.user_id = u.id
-
-        UNION ALL
-
-        SELECT 
-          wr.id,
-          'withdrawal' as type,
-          wr.amount,
-          wr.payment_method,
-          wr.account_phone as player_phone,
-          COALESCE(NULLIF(TRIM(wr.payout_reference), ''), CONCAT('WD-', UPPER(wr.payment_method), '-', SUBSTRING(CAST(wr.id as TEXT), 1, 6))) as reference_number,
-          wr.status,
-          NULL as rejection_reason,
-          NULL as receipt_image,
-          0.00 as agent_commission,
-          wr.created_at,
-          wr.reviewed_at as resolved_at,
-          u.id as user_id,
-          u.full_name as user_name,
-          u.phone as user_phone,
-          NULL as agent_id,
-          'DIRECT' as agent_code,
-          'Central Treasury' as agent_name,
-          NULL as agent_telebirr,
-          NULL as agent_cbe
-        FROM withdrawal_requests wr
-        JOIN users u ON wr.user_id = u.id
+        WHERE ${nonTestUserSql('u')}
       )
       SELECT * FROM p2p_txs
       ${whereSql}
