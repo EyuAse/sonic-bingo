@@ -297,11 +297,14 @@ const resolveRateLimitIp = (req: express.Request): string => {
 
 // Rate Limiters for DoS and Brute-Force Hardening
 const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  limit: 100, // Telegram Mini Apps auto-auth on every open; 30 was too aggressive
+  windowMs: 2 * 60 * 1000, // 2 minutes
+  limit: 30, // Only count failed auth attempts
   standardHeaders: 'draft-7',
   legacyHeaders: false,
-  message: { success: false, error: 'Too many authentication attempts. Please try again in 15 minutes.' }
+  keyGenerator: (req) => ipKeyGenerator(resolveRateLimitIp(req)),
+  skip: (req) => req.method === 'GET' && req.path === '/me',
+  skipSuccessfulRequests: true,
+  message: { success: false, error: 'Too many failed login attempts. Please wait 2 minutes and try again.' }
 });
 
 const walletLimiter = rateLimit({

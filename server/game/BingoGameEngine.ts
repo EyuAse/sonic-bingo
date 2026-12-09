@@ -167,6 +167,9 @@ class BingoGameEngine {
   // Player Auto/Manual Mode Preference Registry (userId -> isAutoPlay)
   private playerModes: Map<string, boolean> = new Map();
 
+  // Per-user atomic lock preventing concurrent buy/cancel/transfer double-refund race conditions
+  private activeUserTicketOps: Set<string> = new Set();
+
   // Phase 2: Room 10 Anti-Churn & Loss-Streak Session Tracker (userId -> streak stats)
   private playerSessionStreaks: Map<string, { consecutiveLosses: number; recentWins: number; lastActive: number }> = new Map();
 
@@ -589,107 +592,120 @@ class BingoGameEngine {
     userId: string,
     roomId: string
   ): Promise<{ success: boolean; refunded?: number; error?: string }> {
-    const room = this.getRoom(roomId);
-    if (!room) {
-      return { success: false, error: 'Room not found' };
+    if (this.activeUserTicketOps.has(userId)) {
+      return { success: false, error: 'Ticket operation already in progress. Please wait.' };
     }
+    this.activeUserTicketOps.add(userId);
 
-    const userTickets = room.tickets.get(userId);
-    const userNextTickets = room.nextRoundTickets?.get(userId);
-
-    // If room is actively playing and user has active tickets in the current round, cannot cancel in-play cards
-    if (room.phase === 'playing' && room.mode === 'active' && userTickets && userTickets.length > 0) {
-      return { success: false, error: 'Cannot cancel tickets during active play' };
-    }
-
-    const ticketsToRefund: PlayerTicket[] = [];
-    if (room.phase === 'lobby' && userTickets) {
-      ticketsToRefund.push(...userTickets);
-    }
-    if (userNextTickets && userNextTickets.length > 0) {
-      ticketsToRefund.push(...userNextTickets);
-    }
-
-    if (ticketsToRefund.length === 0) {
-      return { success: false, error: 'No cancellable tickets in this room' };
-    }
-
-    let refundAmount = 0;
-    ticketsToRefund.forEach(t => { refundAmount += t.betAmount; });
-
-    if (refundAmount > 0) {
-      try {
-        await withTransaction(async (client) => {
-          await client.query(
-            'UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE user_id = $2',
-            [refundAmount, userId]
-          );
-          const refCode = `REF-${Date.now().toString().slice(-6)}`;
-          await client.query(
-            `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, description)
-             VALUES ($1, 'refund', $2, (SELECT balance FROM wallets WHERE user_id = $1), $3, 'completed', $4)`,
-            [userId, refundAmount, refCode, `Refunded ${ticketsToRefund.length} cartelas from ${room.name}`]
-          );
-
-          // Revert earned coins on ticket cancellation
-          const coinsToRevert = Math.floor(refundAmount * 1.5);
-          if (coinsToRevert > 0) {
-            await client.query(
-              `UPDATE coin_wallets 
-               SET balance = GREATEST(0, balance - $1),
-                   lifetime_earned = GREATEST(0, lifetime_earned - $1),
-                   updated_at = NOW()
-               WHERE user_id = $2`,
-              [coinsToRevert, userId]
-            );
-            await client.query(
-              `INSERT INTO coin_transactions (user_id, amount, type, balance_after, reference_id, description)
-               VALUES ($1, $2, 'admin_adjustment', (SELECT balance FROM coin_wallets WHERE user_id = $1), $3, $4)`,
-              [userId, -coinsToRevert, refCode, `Reverted ${coinsToRevert} coins for cancelled tickets in ${room.name}`]
-            );
-          }
-        });
-
-        if (room.phase === 'lobby') {
-          room.tickets.delete(userId);
-          room.realPlayerCount = this.getRealCartelaCount(room);
-          const isRoom10 = room.id === 'room-10' || room.id === ARENA_ROOM_ID;
-          room.waitingForPlayers = isRoom10 ? room.tickets.size < 1 : room.tickets.size < 2;
-          if (isRoom10) {
-            this.syncRoom10StandbyBots(room);
-          } else {
-            this.recalculatePot(room);
-          }
-          const anyHouseReady = STAKE_ROOM_IDS.some(id => {
-            const r = this.rooms.get(id);
-            if (!r) return false;
-            const isR10 = id === 'room-10' || id === ARENA_ROOM_ID;
-            return isR10 ? r.tickets.size >= 1 : r.tickets.size >= 2;
-          });
-          if (!anyHouseReady) {
-            room.lobbyCountdown = LOBBY_DURATION_SECONDS;
-          }
-        }
-        if (room.nextRoundTickets) {
-          room.nextRoundTickets.delete(userId);
-        }
-        this.broadcastRoomState(room);
-
-        io.emit(`user_${userId}_balance`, {
-          type: 'ticket_refunded',
-          refundAmount
-        });
-        io.emit('user_balance_updated', { userId });
-        io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
-
-        console.log(`💸 [Ticket Refund] Refunded ${refundAmount} ETB to user ${userId} from ${room.name}`);
-        return { success: true, refunded: refundAmount };
-      } catch (err: any) {
-        console.error('❌ [GameEngine] Error in handleCancelTicketLobby:', err);
-        return { success: false, error: err.message || 'Refund failed' };
+    try {
+      const room = this.getRoom(roomId);
+      if (!room) {
+        return { success: false, error: 'Room not found' };
       }
+
+      const userTickets = room.tickets.get(userId);
+      const userNextTickets = room.nextRoundTickets?.get(userId);
+
+      // If room is actively playing and user has active tickets in the current round, cannot cancel in-play cards
+      if (room.phase === 'playing' && room.mode === 'active' && userTickets && userTickets.length > 0) {
+        return { success: false, error: 'Cannot cancel tickets during active play' };
+      }
+
+      const ticketsToRefund: PlayerTicket[] = [];
+      let claimedLobby = false;
+      let claimedNext = false;
+      if (room.phase === 'lobby' && userTickets && userTickets.length > 0) {
+        ticketsToRefund.push(...userTickets);
+        room.tickets.delete(userId);
+        claimedLobby = true;
+      }
+      if (userNextTickets && userNextTickets.length > 0) {
+        ticketsToRefund.push(...userNextTickets);
+        room.nextRoundTickets?.delete(userId);
+        claimedNext = true;
+      }
+
+      if (ticketsToRefund.length === 0) {
+        return { success: false, error: 'No cancellable tickets in this room' };
+      }
+
+      let refundAmount = 0;
+      ticketsToRefund.forEach(t => { refundAmount += t.betAmount; });
+
+      if (refundAmount > 0) {
+        try {
+          await withTransaction(async (client) => {
+            await client.query(
+              'UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE user_id = $2',
+              [refundAmount, userId]
+            );
+            const refCode = `REF-${Date.now().toString().slice(-6)}`;
+            await client.query(
+              `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, description)
+               VALUES ($1, 'refund', $2, (SELECT balance FROM wallets WHERE user_id = $1), $3, 'completed', $4)`,
+              [userId, refundAmount, refCode, `Refunded ${ticketsToRefund.length} cartelas from ${room.name}`]
+            );
+
+            // Revert earned coins on ticket cancellation
+            const coinsToRevert = Math.floor(refundAmount * 1.5);
+            if (coinsToRevert > 0) {
+              await client.query(
+                `UPDATE coin_wallets 
+                 SET balance = GREATEST(0, balance - $1),
+                     lifetime_earned = GREATEST(0, lifetime_earned - $1),
+                     updated_at = NOW()
+                 WHERE user_id = $2`,
+                [coinsToRevert, userId]
+              );
+              await client.query(
+                `INSERT INTO coin_transactions (user_id, amount, type, balance_after, reference_id, description)
+                 VALUES ($1, $2, 'admin_adjustment', (SELECT balance FROM coin_wallets WHERE user_id = $1), $3, $4)`,
+                [userId, -coinsToRevert, refCode, `Reverted ${coinsToRevert} coins for cancelled tickets in ${room.name}`]
+              );
+            }
+          });
+
+          if (room.phase === 'lobby') {
+            room.realPlayerCount = this.getRealCartelaCount(room);
+            const isRoom10 = room.id === 'room-10' || room.id === ARENA_ROOM_ID;
+            room.waitingForPlayers = isRoom10 ? room.tickets.size < 1 : room.tickets.size < 2;
+            if (isRoom10) {
+              this.syncRoom10StandbyBots(room);
+            } else {
+              this.recalculatePot(room);
+            }
+            const anyHouseReady = STAKE_ROOM_IDS.some(id => {
+              const r = this.rooms.get(id);
+              if (!r) return false;
+              const isR10 = id === 'room-10' || id === ARENA_ROOM_ID;
+              return isR10 ? r.tickets.size >= 1 : r.tickets.size >= 2;
+            });
+            if (!anyHouseReady) {
+              room.lobbyCountdown = LOBBY_DURATION_SECONDS;
+            }
+          }
+          this.broadcastRoomState(room);
+
+          io.emit(`user_${userId}_balance`, {
+            type: 'ticket_refunded',
+            refundAmount
+          });
+          io.emit('user_balance_updated', { userId });
+          io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
+
+          console.log(`💸 [Ticket Refund] Refunded ${refundAmount} ETB to user ${userId} from ${room.name}`);
+          return { success: true, refunded: refundAmount };
+        } catch (err: any) {
+          if (claimedLobby && userTickets) room.tickets.set(userId, userTickets);
+          if (claimedNext && userNextTickets && room.nextRoundTickets) room.nextRoundTickets.set(userId, userNextTickets);
+          console.error('❌ [GameEngine] Error in handleCancelTicketLobby:', err);
+          return { success: false, error: err.message || 'Refund failed' };
+        }
+      }
+      return { success: false };
+    } finally {
+      this.activeUserTicketOps.delete(userId);
     }
-    return { success: false };
   }
 
   /**
@@ -709,21 +725,33 @@ class BingoGameEngine {
     tickets?: PlayerTicket[];
     refundedOrCharged?: number;
   }> {
-    const oldRoom = this.getRoom(oldRoomId);
-    const newRoom = this.getRoom(newRoomId);
-
-    if (!oldRoom || !newRoom) {
-      return { success: false, error: 'Target room not found' };
+    if (this.activeUserTicketOps.has(userId)) {
+      return { success: false, error: 'Ticket operation already in progress. Please wait.' };
     }
+    this.activeUserTicketOps.add(userId);
 
-    if (oldRoom.phase !== 'lobby' || newRoom.phase !== 'lobby') {
-      return { success: false, error: 'Can only transfer tickets while both rooms are in lobby phase' };
-    }
+    try {
+      const oldRoom = this.getRoom(oldRoomId);
+      const newRoom = this.getRoom(newRoomId);
 
-    const userTickets = oldRoom.tickets.get(userId);
-    if (!userTickets || userTickets.length === 0) {
-      return { success: false, error: 'No active tickets in previous room to transfer' };
-    }
+      if (!oldRoom || !newRoom) {
+        return { success: false, error: 'Target room not found' };
+      }
+      if (oldRoom.id === newRoom.id) {
+        return { success: false, error: 'Already in this room' };
+      }
+
+      if (oldRoom.phase !== 'lobby' || newRoom.phase !== 'lobby') {
+        return { success: false, error: 'Can only transfer tickets while both rooms are in lobby phase' };
+      }
+
+      const userTickets = oldRoom.tickets.get(userId);
+      if (!userTickets || userTickets.length === 0) {
+        return { success: false, error: 'No active tickets in previous room to transfer' };
+      }
+
+      // Claim tickets synchronously BEFORE awaiting DB transaction to prevent double-refund race condition
+      oldRoom.tickets.delete(userId);
 
     const cardCount = userTickets.length;
     const oldTotalCost = cardCount * oldRoom.stakeAmount;
@@ -833,8 +861,12 @@ class BingoGameEngine {
         refundedOrCharged: netDifference
       };
     } catch (err: any) {
+      oldRoom.tickets.set(userId, userTickets);
       console.error('❌ [GameEngine] Error in handleTransferTicketLobby:', err);
       return { success: false, error: err.message || 'Transfer failed' };
+    }
+    } finally {
+      this.activeUserTicketOps.delete(userId);
     }
   }
 
@@ -864,6 +896,12 @@ class BingoGameEngine {
         error: 'ሶኒክ ቢንጎ በጊዜያዊ ጥገና ላይ ነው። ውርርድ ለጊዜው ቆሟል (Sonic Bingo is under maintenance. Betting is paused).'
       };
     }
+
+    if (this.activeUserTicketOps.has(userId)) {
+      return { success: false, error: 'Ticket operation already in progress. Please wait.' };
+    }
+    this.activeUserTicketOps.add(userId);
+    try {
 
     // Resolve target room based on customStake or requestedRoomId
     let targetRoomId = requestedRoomId;
@@ -1130,6 +1168,9 @@ class BingoGameEngine {
       };
     } catch (error: any) {
       return { success: false, error: error.message || 'Ticket purchase failed' };
+    }
+    } finally {
+      this.activeUserTicketOps.delete(userId);
     }
   }
 
