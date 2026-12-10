@@ -208,8 +208,8 @@ async function verifyWithdrawalEligibility(userId: string) {
   const totalDeposited = parseFloat(depCheckRes.rows[0]?.total_deposited || '0');
   const minQualifyingDeposit = 50;
 
-  // 1. Check completed games count across BOTH Bingo and Fast Keno (player must complete at least 5 games)
-  const [bingoGamesRes, kenoGamesRes] = await Promise.all([
+  // 1. Check completed games count across BOTH Bingo and Fast Keno, plus real-cash wagered across Bingo, Keno & Aviator (1x deposit turnover)
+  const [bingoGamesRes, kenoGamesRes, bingoWagerRes, kenoWagerRes, aviatorWagerRes] = await Promise.all([
     query(`
       SELECT COUNT(DISTINCT gt.round_id) as completed_games
       FROM game_tickets gt
@@ -220,13 +220,33 @@ async function verifyWithdrawalEligibility(userId: string) {
       SELECT COUNT(DISTINCT kt.round_number) as completed_keno
       FROM keno_tickets kt
       WHERE kt.user_id = $1 AND kt.status IN ('won', 'lost')
-    `, [userId]).catch(() => ({ rows: [{ completed_keno: '0' }] }))
+    `, [userId]).catch(() => ({ rows: [{ completed_keno: '0' }] })),
+    query(`
+      SELECT COALESCE(SUM(COALESCE(gt.cash_amount, 0)), 0) as real_wagered
+      FROM game_tickets gt
+      WHERE gt.user_id = $1 AND gt.status NOT IN ('cancelled', 'refunded')
+    `, [userId]).catch(() => ({ rows: [{ real_wagered: '0' }] })),
+    query(`
+      SELECT COALESCE(SUM(kt.bet_amount), 0) as real_wagered
+      FROM keno_tickets kt
+      WHERE kt.user_id = $1 AND COALESCE(kt.is_bonus, false) = false AND kt.status NOT IN ('cancelled', 'refunded')
+    `, [userId]).catch(() => ({ rows: [{ real_wagered: '0' }] })),
+    query(`
+      SELECT COALESCE(SUM(COALESCE(b.real_deducted, b.bet_amount)), 0) as real_wagered
+      FROM aviator_bets b
+      WHERE b.user_id = $1 AND COALESCE(b.is_bonus, false) = false AND b.status NOT IN ('cancelled', 'refunded')
+    `, [userId]).catch(() => ({ rows: [{ real_wagered: '0' }] }))
   ]);
 
   const completedBingo = parseInt(bingoGamesRes.rows[0]?.completed_games || '0', 10);
   const completedKeno = parseInt(kenoGamesRes.rows[0]?.completed_keno || '0', 10);
   const completedGames = completedBingo + completedKeno;
   const requiredGames = 5;
+  const totalRealWagered = Number((
+    parseFloat(bingoWagerRes.rows[0]?.real_wagered || '0') +
+    parseFloat(kenoWagerRes.rows[0]?.real_wagered || '0') +
+    parseFloat(aviatorWagerRes.rows[0]?.real_wagered || '0')
+  ).toFixed(2));
 
   // 2. Check today's withdrawal count across central & agent requests
   const todayRes = await query(`
@@ -252,6 +272,10 @@ async function verifyWithdrawalEligibility(userId: string) {
   } else if (completedGames < requiredGames) {
     eligible = false;
     reason = `A player must complete at least ${requiredGames} games before becoming eligible to withdraw. You have completed ${completedGames}/${requiredGames} games.`;
+  } else if (totalRealWagered < totalDeposited) {
+    eligible = false;
+    const remainingWager = Math.max(0, totalDeposited - totalRealWagered).toFixed(2);
+    reason = `ገንዘብ ለማውጣት ያስገቡትን ተቀማጭ ቢያንስ 1x (${totalDeposited.toFixed(2)} ብር) መጫወት አለብዎት (ቀሪ: ${remainingWager} ብር)። / You must wager at least 1x your deposited amount (${totalRealWagered.toFixed(2)}/${totalDeposited.toFixed(2)} ETB played).`;
   } else if (todayWithdrawals >= maxDailyWithdrawals) {
     eligible = false;
     reason = `Maximum ${maxDailyWithdrawals} withdrawals allowed per day. Please try again tomorrow.`;
