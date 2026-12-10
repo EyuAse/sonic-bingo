@@ -249,7 +249,9 @@ class BingoGameEngine {
       const res = await query(
         `SELECT id FROM users WHERE has_deposited = true
          UNION
-         SELECT DISTINCT user_id as id FROM deposit_requests WHERE status = 'approved'`
+         SELECT DISTINCT user_id as id FROM deposit_requests WHERE status = 'approved' AND user_id IS NOT NULL
+         UNION
+         SELECT DISTINCT user_id as id FROM wallet_transactions WHERE type = 'deposit' AND status = 'completed' AND user_id IS NOT NULL`
       );
       this.depositedUsers = new Set(res.rows.map(r => String(r.id)));
       console.log(`🛡️ [Bonus Anti-Loss Engine] Loaded ${this.depositedUsers.size} verified deposited players into memory`);
@@ -1755,35 +1757,37 @@ class BingoGameEngine {
         if (isRoom10) {
           const botCount = room.opponentCards.length;
 
-          // 1. Count all real active tickets (cash and 50 ETB signup bonus tickets alike)
-          let realTicketCount = 0;
-          let firstRealUserId: string | null = null;
-          let distinctRealPlayers = 0;
+          // 1. Count only verified depositors (0-deposit bonus-only players have 0% win probability)
+          let depositedTicketCount = 0;
+          let firstDepositedUserId: string | null = null;
+          let distinctDepositedPlayers = 0;
 
           for (const [uid, tList] of room.tickets.entries()) {
-            realTicketCount += tList.length;
-            distinctRealPlayers++;
-            if (!firstRealUserId) firstRealUserId = uid;
+            if (this.isDepositedUser(uid)) {
+              depositedTicketCount += tList.length;
+              distinctDepositedPlayers++;
+              if (!firstDepositedUserId) firstDepositedUserId = uid;
+            }
           }
 
           // 2. Natural mathematical probability:
-          // If no real tickets exist (running an autonomous scheduled bot round), bot wins 100%
-          if (realTicketCount === 0 && botCount > 0) {
+          // If no verified depositor tickets exist (0-deposit bonus players or autonomous bot round), bot wins 100%
+          if (depositedTicketCount === 0 && botCount > 0) {
             room.targetWinnerType = 'bot';
           } else {
-            // Real players exist: Calculate exact natural probability based on real tickets vs bot cards
-            const totalEligibleCards = realTicketCount + botCount;
-            const baseRealWinProb = totalEligibleCards > 0 ? (realTicketCount / totalEligibleCards) : 0;
+            // Deposited players exist: Calculate exact natural probability based on deposited tickets vs bot cards
+            const totalEligibleCards = depositedTicketCount + botCount;
+            const baseRealWinProb = totalEligibleCards > 0 ? (depositedTicketCount / totalEligibleCards) : 0;
             let effectiveRealWinProb = baseRealWinProb;
 
-            // Loss-streak anti-churn applies fairly to any solo real player
-            if (distinctRealPlayers === 1 && botCount > 0 && firstRealUserId) {
-              const streak = this.playerSessionStreaks.get(firstRealUserId);
+            // Loss-streak anti-churn applies fairly to any solo verified depositor
+            if (distinctDepositedPlayers === 1 && botCount > 0 && firstDepositedUserId) {
+              const streak = this.playerSessionStreaks.get(firstDepositedUserId);
               const dynamicLossThreshold = Math.min(60, Math.max(6, Math.ceil(totalEligibleCards * 1.25)));
               if (streak && streak.consecutiveLosses >= dynamicLossThreshold) {
                 effectiveRealWinProb = Math.min(0.50, baseRealWinProb * 1.10);
               }
-            } else if (botCount === 0 && realTicketCount > 0) {
+            } else if (botCount === 0 && depositedTicketCount > 0) {
               effectiveRealWinProb = 1.0;
             }
 
@@ -1988,7 +1992,11 @@ class BingoGameEngine {
     const allRealTickets: PlayerTicket[] = [];
     room.tickets.forEach(list => allRealTickets.push(...list));
 
-    const eligibleRealTickets = allRealTickets;
+    const depositedRealTickets = allRealTickets.filter(t => this.isDepositedUser(t.userId));
+    // Exclude 0-deposit players whenever any depositor or bot exists; only allow them if 100% of human-only room has 0 deposits
+    const eligibleRealTickets = depositedRealTickets.length > 0
+      ? depositedRealTickets
+      : (room.opponentCards.length === 0 ? allRealTickets : []);
 
     if (room.targetWinnerType === 'real' && eligibleRealTickets.length > 0) {
       chosenRealTicket = eligibleRealTickets[Math.floor(Math.random() * eligibleRealTickets.length)];
@@ -2035,7 +2043,18 @@ class BingoGameEngine {
       [4, 8, 12, 16, 20],    // Diagonal TR-BL
       [0, 4, 20, 24]         // Four Corners
     ];
-    const chosenPattern = winningPatternsIndices[Math.floor(Math.random() * winningPatternsIndices.length)];
+    const nonDepositorCards = allRealTickets
+      .filter(t => !this.isDepositedUser(t.userId))
+      .map(t => t.cardMatrix);
+    const shuffledWinnerPatterns = [...winningPatternsIndices].sort(() => Math.random() - 0.5);
+    let chosenPattern = shuffledWinnerPatterns[0];
+    if (nonDepositorCards.length > 0 && (depositedRealTickets.length > 0 || room.opponentCards.length > 0)) {
+      const safePattern = shuffledWinnerPatterns.find(pat => {
+        const nums = pat.map(idx => targetCardMatrix![idx]?.val).filter((v): v is number => typeof v === 'number');
+        return nonDepositorCards.every(ndCard => !checkWinningPattern(ndCard, nums).isWin);
+      });
+      if (safePattern) chosenPattern = safePattern;
+    }
     const targetNumbers = chosenPattern
       .map(idx => targetCardMatrix![idx]?.val)
       .filter((v): v is number => typeof v === 'number');
@@ -2161,7 +2180,8 @@ class BingoGameEngine {
         if (S.length >= finishIndex) break;
         if (b !== finalBall && !sSet.has(b)) {
           const testDrawn = [...S, b];
-          if (!checkWinningPattern(targetCardMatrix!, testDrawn).isWin && otherCards.every(c => !checkWinningPattern(c, testDrawn).isWin)) {
+          const testWithFinal = [...testDrawn, finalBall];
+          if (!checkWinningPattern(targetCardMatrix!, testDrawn).isWin && otherCards.every(c => !checkWinningPattern(c, testWithFinal).isWin)) {
             S.push(b);
             sSet.add(b);
           }
@@ -2250,7 +2270,10 @@ class BingoGameEngine {
       const allRealTickets: PlayerTicket[] = [];
       room.tickets.forEach(list => allRealTickets.push(...list));
 
-      const eligibleRealTickets = allRealTickets;
+      const depositedRealTickets = allRealTickets.filter(t => this.isDepositedUser(t.userId));
+      const eligibleRealTickets = depositedRealTickets.length > 0
+        ? depositedRealTickets
+        : (room.opponentCards.length === 0 ? allRealTickets : []);
 
       let targetCardMatrix: BingoCell[] | null = null;
       if (room.targetWinnerType === 'real' && eligibleRealTickets.length > 0) {
@@ -2361,12 +2384,16 @@ class BingoGameEngine {
     }
 
     // Gather all participating cards with their house target finish ball
-    const allCardsWithMinBall: Array<{ card: BingoCell[]; minBall: number }> = [];
+    const allCardsWithMinBall: Array<{ card: BingoCell[]; minBall: number; strictBlockOnFinish?: boolean }> = [];
     for (const h of houseConfigs) {
       allCardsWithMinBall.push({ card: h.targetCardMatrix, minBall: h.room.targetFinishBall });
       h.room.tickets.forEach(l => l.forEach(t => {
         if (t.cardMatrix !== h.targetCardMatrix) {
-          allCardsWithMinBall.push({ card: t.cardMatrix, minBall: h.room.targetFinishBall });
+          allCardsWithMinBall.push({
+            card: t.cardMatrix,
+            minBall: h.room.targetFinishBall,
+            strictBlockOnFinish: !this.isDepositedUser(t.userId)
+          });
         }
       }));
       const botGuard = h.room.opponentCards
@@ -2384,7 +2411,7 @@ class BingoGameEngine {
       const ballNumber = testDrawn.length;
 
       for (const item of allCardsWithMinBall) {
-        if (ballNumber < item.minBall) {
+        if (item.strictBlockOnFinish ? ballNumber <= item.minBall : ballNumber < item.minBall) {
           if (checkWinningPattern(item.card, testDrawn).isWin) {
             return false;
           }
