@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAdmin } from '../../context/AdminContext.tsx';
 import { useApp } from '../../context/AppContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import { PeriodFilterBar, type LedgerPeriodType } from './PeriodFilterBar.tsx';
 import '../../styles/keno-admin.css';
 
 interface AviatorAdminDeskProps {
@@ -24,13 +25,14 @@ const fmtTime = (iso?: string) => {
   if (!iso) return '—';
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '—';
-  return d.toLocaleString('en-US', {
+  return `${d.toLocaleString('en-US', {
+    timeZone: 'Africa/Addis_Ababa',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hour12: true
-  });
+  })} EAT`;
 };
 
 export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavigateView }) => {
@@ -55,6 +57,9 @@ export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavi
 
   // Ledger State
   const [ledgerTab, setLedgerTab] = useState<'bets' | 'rounds'>('bets');
+  const [ledgerPeriod, setLedgerPeriod] = useState<LedgerPeriodType>('today');
+  const [customFrom, setCustomFrom] = useState<string>(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Addis_Ababa' }));
+  const [customTo, setCustomTo] = useState<string>(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Addis_Ababa' }));
   const [searchQuery, setSearchQuery] = useState('');
   const [betStatusFilter, setBetStatusFilter] = useState<'all' | 'cashed_out' | 'lost' | 'active'>('all');
   const [betFundingFilter, setBetFundingFilter] = useState<'all' | 'cash' | 'bonus'>('all');
@@ -96,7 +101,10 @@ export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavi
         const res = await apiClient.admin.getAviatorRounds({
           page: roundsPage,
           limit: 20,
-          search: searchQuery
+          search: searchQuery,
+          period: ledgerPeriod,
+          from: ledgerPeriod === 'custom' ? customFrom : undefined,
+          to: ledgerPeriod === 'custom' ? customTo : undefined
         });
         if (res.success) {
           setRoundsList(res.rounds || []);
@@ -108,7 +116,10 @@ export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavi
           limit: 25,
           status: betStatusFilter,
           funding: betFundingFilter,
-          search: searchQuery
+          search: searchQuery,
+          period: ledgerPeriod,
+          from: ledgerPeriod === 'custom' ? customFrom : undefined,
+          to: ledgerPeriod === 'custom' ? customTo : undefined
         });
         if (res.success) {
           setBetsList(res.bets || []);
@@ -120,7 +131,7 @@ export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavi
     } finally {
       setIsLoadingLedger(false);
     }
-  }, [ledgerTab, roundsPage, betsPage, betStatusFilter, betFundingFilter, searchQuery, showToast]);
+  }, [ledgerTab, roundsPage, betsPage, betStatusFilter, betFundingFilter, searchQuery, ledgerPeriod, customFrom, customTo, showToast]);
 
   useEffect(() => {
     loadOverview(period, true);
@@ -350,20 +361,24 @@ export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavi
           {/* 4 Industry Financial KPIs */}
           <div className="grid g4">
             <div className="card d">
-              <div className="lab">House Net GGR / Profit</div>
+              <div className="lab">True Aviator Cash Profit</div>
               <div className="val" style={{ color: isProfit ? '#4ade80' : '#f87171' }}>
                 {isProfit ? '+' : '-'}ETB {fmtETB(Math.abs(netPL))}
               </div>
               <div className="tr">
                 <span className={isProfit ? 'up' : 'dn'}>
-                  {isProfit ? 'Profit' : 'Loss'} ({Number(kpis?.holdPercent || 0).toFixed(2)}% hold)
+                  {isProfit ? 'Cash Profit' : 'Cash Loss'} ({Number(kpis?.holdPercent || 0).toFixed(2)}% hold)
                 </span>
+                {' · '}
+                {Number(kpis?.bonusTurnover || 0) > 0
+                  ? `With Bonus: ${Number(kpis?.totalWithBonusProfitLoss || 0) >= 0 ? '+' : '-'}ETB ${fmtETB(Math.abs(Number(kpis?.totalWithBonusProfitLoss || 0)))}`
+                  : 'Real Cash Only (0 Bots)'}
               </div>
             </div>
 
             <div className="card">
-              <div className="lab">Players &amp; Win Rate</div>
-              <div className="val">{fmtInt(kpis?.uniquePlayersCount || 0)} Players</div>
+              <div className="lab">Players &amp; Winners</div>
+              <div className="val">{fmtInt(kpis?.uniquePlayersCount || 0)} Played · {fmtInt(kpis?.winningPlayersCount || 0)} Won</div>
               <div className="tr">
                 <span className="up">{fmtInt(kpis?.betsCount || 0)} bets</span>
                 {' · '}
@@ -375,7 +390,7 @@ export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavi
               <div className="lab">Total Turnover (Handle)</div>
               <div className="val">ETB {fmtETB(kpis?.totalTurnover || 0)}</div>
               <div className="tr">
-                Real Cash: ETB {fmtETB(kpis?.cashTurnover || 0)}
+                Cash: ETB {fmtETB(kpis?.cashTurnover || 0)} · Bonus: ETB {fmtETB(kpis?.bonusTurnover || 0)}
               </div>
             </div>
 
@@ -383,7 +398,7 @@ export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavi
               <div className="lab">Player Payouts &amp; RTP</div>
               <div className="val">ETB {fmtETB(kpis?.totalPayouts || 0)}</div>
               <div className="tr">
-                Actual RTP: <b>{Number(kpis?.actualRtpPercent || 0).toFixed(2)}%</b> / 96.5% · Max Win: ETB {fmtETB(kpis?.maxSingleWin || 0)}
+                Actual RTP: <b>{Number(kpis?.actualRtpPercent || 0).toFixed(2)}%</b> · {fmtInt(kpis?.roundsSettled || 0)} rounds · Max: ETB {fmtETB(kpis?.maxSingleWin || 0)}
               </div>
             </div>
           </div>
@@ -480,6 +495,14 @@ export const AviatorAdminDesk: React.FC<AviatorAdminDeskProps> = ({ view, onNavi
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <PeriodFilterBar
+                period={ledgerPeriod}
+                customFrom={customFrom}
+                customTo={customTo}
+                onPeriodChange={(p) => { setLedgerPeriod(p); setRoundsPage(1); setBetsPage(1); }}
+                onCustomFromChange={(v) => { setCustomFrom(v); setRoundsPage(1); setBetsPage(1); }}
+                onCustomToChange={(v) => { setCustomTo(v); setRoundsPage(1); setBetsPage(1); }}
+              />
               <input
                 type="text"
                 className="enqu-panel-input"

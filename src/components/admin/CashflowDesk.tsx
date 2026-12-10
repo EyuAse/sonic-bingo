@@ -1125,6 +1125,7 @@ export const CashflowDesk: React.FC = () => {
               {isLoadingKPIs ? '...' : `ETB ${formatETB(kpis?.netCashFlow.amount || 0)}`}
             </div>
             <div className="enqu-cf-kpi-sub">
+              <div>• Player Net (Dep − Wd): <strong style={{ color: ((kpis?.netCashFlow as any)?.playerNetCashFlow ?? 0) >= 0 ? '#059669' : '#be123c' }}>ETB {formatETB((kpis?.netCashFlow as any)?.playerNetCashFlow ?? 0)}</strong></div>
               <div>• GGR (20% House Fee): ETB {formatETB(kpis?.gaming.ggr || 0)}</div>
               <div>• Player Derash (80% Won): ETB {formatETB(kpis?.gaming.playerWinnings || 0)}</div>
             </div>
@@ -1147,6 +1148,35 @@ export const CashflowDesk: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* All-Games Real Cash Profit & Loss Strip (Bingo + Keno + Aviator) */}
+        {(kpis as any)?.gamesPnl && (
+          <div
+            className="enqu-cf-chart-card"
+            style={{
+              padding: '14px 18px',
+              marginBottom: '16px',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+              gap: '12px'
+            }}
+          >
+            {[
+              { label: 'BINGO REAL P&L', val: (kpis as any).gamesPnl.bingo, sub: (kpis as any).gamesPnl.excessBingoRefunds > 0 ? `Includes -ETB ${formatETB((kpis as any).gamesPnl.excessBingoRefunds)} excess refunds` : 'Cash bets − wins − excess refunds' },
+              { label: 'KENO REAL P&L', val: (kpis as any).gamesPnl.keno, sub: 'Cash bets − all payouts' },
+              { label: 'AVIATOR REAL P&L', val: (kpis as any).gamesPnl.aviator, sub: 'Cash bets − all cashouts' },
+              { label: 'ALL GAMES COMBINED', val: (kpis as any).gamesPnl.total, sub: 'Bingo + Keno + Aviator net' }
+            ].map((item) => (
+              <div key={item.label} style={{ background: 'var(--bg-soft, #f8fafc)', border: '1px solid var(--border, #e2e8f0)', borderRadius: '12px', padding: '10px 12px' }}>
+                <div style={{ fontSize: '10px', fontWeight: 800, color: 'var(--mute, #64748b)', letterSpacing: '0.4px' }}>{item.label}</div>
+                <div style={{ fontSize: '17px', fontWeight: 900, marginTop: '4px', color: item.val >= 0 ? '#059669' : '#be123c' }}>
+                  {item.val >= 0 ? '+' : '-'}ETB {formatETB(Math.abs(item.val))}
+                </div>
+                <div style={{ fontSize: '11px', color: 'var(--mute, #64748b)', marginTop: '2px' }}>{item.sub}</div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Dynamic Visual Trend Chart Card (Dashboard-Matched Architecture) */}
         <div className="enqu-cf-chart-card">

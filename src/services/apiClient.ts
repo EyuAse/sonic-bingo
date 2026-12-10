@@ -2045,12 +2045,15 @@ export const apiClient = {
       }>(res);
     },
 
-    async getBingoRounds(params?: { page?: number; limit?: number; room?: string; search?: string }) {
+    async getBingoRounds(params?: { page?: number; limit?: number; room?: string; search?: string; period?: string; from?: string; to?: string }) {
       const q = new URLSearchParams();
       if (params?.page) q.set('page', String(params.page));
       if (params?.limit) q.set('limit', String(params.limit));
       if (params?.room) q.set('room', params.room);
       if (params?.search) q.set('search', params.search);
+      if (params?.period) q.set('period', params.period);
+      if (params?.from) q.set('from', params.from);
+      if (params?.to) q.set('to', params.to);
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/bingo/rounds?${q.toString()}`, {
         headers: { ...adminHeaders }
@@ -2064,13 +2067,16 @@ export const apiClient = {
       }>(res);
     },
 
-    async getBingoTickets(params?: { page?: number; limit?: number; status?: string; room?: string; search?: string }) {
+    async getBingoTickets(params?: { page?: number; limit?: number; status?: string; room?: string; search?: string; period?: string; from?: string; to?: string }) {
       const q = new URLSearchParams();
       if (params?.page) q.set('page', String(params.page));
       if (params?.limit) q.set('limit', String(params.limit));
       if (params?.status) q.set('status', params.status);
       if (params?.room) q.set('room', params.room);
       if (params?.search) q.set('search', params.search);
+      if (params?.period) q.set('period', params.period);
+      if (params?.from) q.set('from', params.from);
+      if (params?.to) q.set('to', params.to);
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/bingo/tickets?${q.toString()}`, {
         headers: { ...adminHeaders }
@@ -2186,11 +2192,14 @@ export const apiClient = {
       }>(res);
     },
 
-    async getKenoRounds(params?: { page?: number; limit?: number; search?: string }) {
+    async getKenoRounds(params?: { page?: number; limit?: number; search?: string; period?: string; from?: string; to?: string }) {
       const q = new URLSearchParams();
       if (params?.page) q.set('page', String(params.page));
       if (params?.limit) q.set('limit', String(params.limit));
       if (params?.search) q.set('search', params.search);
+      if (params?.period) q.set('period', params.period);
+      if (params?.from) q.set('from', params.from);
+      if (params?.to) q.set('to', params.to);
       const queryStr = q.toString() ? `?${q.toString()}` : '';
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/keno/rounds${queryStr}`, {
@@ -2205,13 +2214,16 @@ export const apiClient = {
       }>(res);
     },
 
-    async getKenoTickets(params?: { page?: number; limit?: number; status?: string; funding?: string; search?: string }) {
+    async getKenoTickets(params?: { page?: number; limit?: number; status?: string; funding?: string; search?: string; period?: string; from?: string; to?: string }) {
       const q = new URLSearchParams();
       if (params?.page) q.set('page', String(params.page));
       if (params?.limit) q.set('limit', String(params.limit));
       if (params?.status) q.set('status', params.status);
       if (params?.funding) q.set('funding', params.funding);
       if (params?.search) q.set('search', params.search);
+      if (params?.period) q.set('period', params.period);
+      if (params?.from) q.set('from', params.from);
+      if (params?.to) q.set('to', params.to);
       const queryStr = q.toString() ? `?${q.toString()}` : '';
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/keno/tickets${queryStr}`, {
@@ -2248,11 +2260,14 @@ export const apiClient = {
       return handleResponse<{ success: boolean; snapshot: any; featureFlag: any; kpis: any; recentRounds: any[] }>(res);
     },
 
-    async getAviatorRounds(params: { page?: number; limit?: number; search?: string }) {
+    async getAviatorRounds(params: { page?: number; limit?: number; search?: string; period?: string; from?: string; to?: string }) {
       const q = new URLSearchParams();
       if (params.page) q.set('page', String(params.page));
       if (params.limit) q.set('limit', String(params.limit));
       if (params.search) q.set('search', params.search);
+      if (params.period) q.set('period', params.period);
+      if (params.from) q.set('from', params.from);
+      if (params.to) q.set('to', params.to);
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/aviator/rounds?${q.toString()}`, {
         headers: { ...adminHeaders }
@@ -2260,13 +2275,16 @@ export const apiClient = {
       return handleResponse<{ success: boolean; rounds: any[]; pagination: any }>(res);
     },
 
-    async getAviatorBets(params: { page?: number; limit?: number; status?: string; funding?: string; search?: string }) {
+    async getAviatorBets(params: { page?: number; limit?: number; status?: string; funding?: string; search?: string; period?: string; from?: string; to?: string }) {
       const q = new URLSearchParams();
       if (params.page) q.set('page', String(params.page));
       if (params.limit) q.set('limit', String(params.limit));
       if (params.status) q.set('status', params.status);
       if (params.funding) q.set('funding', params.funding);
       if (params.search) q.set('search', params.search);
+      if (params.period) q.set('period', params.period);
+      if (params.from) q.set('from', params.from);
+      if (params.to) q.set('to', params.to);
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/aviator/bets?${q.toString()}`, {
         headers: { ...adminHeaders }

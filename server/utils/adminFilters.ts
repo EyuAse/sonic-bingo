@@ -20,3 +20,75 @@ export function realPlayerSql(alias = 'u'): string {
 export function nonTestUserSql(alias = 'u'): string {
   return `(${alias}.is_test_account IS NULL OR ${alias}.is_test_account = FALSE)`;
 }
+
+const EAT_OFFSET_MS = 3 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Computes exact ISO-8601 UTC bounds aligned to Ethiopia Time (Africa/Addis_Ababa, UTC+3).
+ * Ensures Today, Yesterday, 7D (Week), 30D (Month), Custom, and All Time match Ethiopian
+ * calendar days regardless of server OS timezone (e.g. Render UTC vs local Windows).
+ */
+export function resolveEatPeriodBounds(
+  period: string,
+  from?: string,
+  to?: string
+): { startIso: string; endIso: string; label: string } {
+  const now = new Date();
+  const eatNow = new Date(now.getTime() + EAT_OFFSET_MS);
+  const eatTodayStartUtcMs =
+    Date.UTC(eatNow.getUTCFullYear(), eatNow.getUTCMonth(), eatNow.getUTCDate(), 0, 0, 0, 0) -
+    EAT_OFFSET_MS;
+
+  if (period === 'today') {
+    return {
+      startIso: new Date(eatTodayStartUtcMs).toISOString(),
+      endIso: now.toISOString(),
+      label: 'Today (EAT)'
+    };
+  }
+
+  if (period === 'yesterday') {
+    return {
+      startIso: new Date(eatTodayStartUtcMs - DAY_MS).toISOString(),
+      endIso: new Date(eatTodayStartUtcMs - 1).toISOString(),
+      label: 'Yesterday (EAT)'
+    };
+  }
+
+  if (period === 'week' || period === '7d') {
+    return {
+      startIso: new Date(eatTodayStartUtcMs - 6 * DAY_MS).toISOString(),
+      endIso: now.toISOString(),
+      label: 'Last 7 Days (EAT)'
+    };
+  }
+
+  if (period === 'month' || period === '30d') {
+    return {
+      startIso: new Date(eatTodayStartUtcMs - 29 * DAY_MS).toISOString(),
+      endIso: now.toISOString(),
+      label: 'Last 30 Days (EAT)'
+    };
+  }
+
+  if (period === 'custom' && from && to) {
+    const [fy, fm, fd] = from.split('-').map(Number);
+    const [ty, tm, td] = to.split('-').map(Number);
+    if (fy && fm && fd && ty && tm && td) {
+      const startMs = Date.UTC(fy, fm - 1, fd, 0, 0, 0, 0) - EAT_OFFSET_MS;
+      const endMs = Date.UTC(ty, tm - 1, td, 23, 59, 59, 999) - EAT_OFFSET_MS;
+      return {
+        startIso: new Date(startMs).toISOString(),
+        endIso: new Date(endMs).toISOString(),
+        label: `Custom (${from} - ${to} EAT)`
+      };
+    }
+  }
+
+  return {
+    startIso: new Date(Date.UTC(2024, 0, 1, 0, 0, 0, 0) - EAT_OFFSET_MS).toISOString(),
+    endIso: now.toISOString(),
+    label: 'All Time'
+  };
+}

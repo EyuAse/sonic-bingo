@@ -3,6 +3,17 @@ import { io } from '../io.ts';
 import { query, withTransaction } from '../db.ts';
 import { telegramBotService } from '../services/telegramBotService.ts';
 import { coinService } from '../services/coinService.ts';
+
+const JACKPOT_TARGETS: Record<string, number> = {
+  'room-10': 500,
+  'room-20': 1000,
+  'room-50': 2500,
+  'room-100': 5000,
+};
+
+function getJackpotTargetForRoom(roomId: string): number {
+  return JACKPOT_TARGETS[roomId] ?? 500;
+}
 import { findNonRepeatingNextShuffleSeed } from '../../shared/cartelaDeckShuffle.ts';
 import {
   type BingoCell,
@@ -480,7 +491,8 @@ class BingoGameEngine {
       houseFee: r.houseFee || 0,
       jackpotFee: r.jackpotFee || 0,
       jackpotPool: r.jackpotPoolBalance || 0,
-      isJackpotActive: (r.jackpotPoolBalance || 0) >= 500,
+      jackpotTarget: getJackpotTargetForRoom(r.id),
+      isJackpotActive: (r.jackpotPoolBalance || 0) >= getJackpotTargetForRoom(r.id),
       winResult: r.winResult
     });
 
@@ -3033,13 +3045,14 @@ class BingoGameEngine {
       const isRoom10 = room.id === 'room-10' || room.id === ARENA_ROOM_ID || room.id === 'default';
       const dbRoomId = isRoom10 ? 'room-10' : room.id;
 
-      // Accumulative Jackpot Hit Detection (Client Specification):
-      // When cumulative pool reaches >= 500 ETB, the winner of this round wins Bingo Net Prize + Jackpot together!
+      // Accumulative Jackpot Hit Detection (Per-Room Targets: 500 / 1000 / 2500 / 5000 ETB):
+      // When cumulative pool reaches >= room target, the winner of this round wins Bingo Net Prize + Jackpot together!
       const ballsDrawn = room.drawnNumbers.length;
       const currentJackpotPool = room.jackpotPoolBalance || 0;
-      const isJackpotHit = effectiveWinningCards.length > 0 && currentJackpotPool >= 500;
-      const totalJackpotAwarded = isJackpotHit ? 500 : 0;
-      const excessJackpotCarryover = isJackpotHit ? Math.max(0, currentJackpotPool - 500) : currentJackpotPool;
+      const jackpotTarget = getJackpotTargetForRoom(dbRoomId);
+      const isJackpotHit = effectiveWinningCards.length > 0 && currentJackpotPool >= jackpotTarget;
+      const totalJackpotAwarded = isJackpotHit ? jackpotTarget : 0;
+      const excessJackpotCarryover = isJackpotHit ? Math.max(0, currentJackpotPool - jackpotTarget) : currentJackpotPool;
 
       const netPayout = room.winnerPayout > 0 ? room.winnerPayout : room.totalPot;
       const totalCombinedPot = netPayout + totalJackpotAwarded;
@@ -3114,7 +3127,7 @@ class BingoGameEngine {
                 const ticketStake = firstTicket?.betAmount || room.stakeAmount;
 
                 const description = isJackpotHit
-                  ? `🔥 PROGRESSIVE JACKPOT (500 ETB) + Bingo Winner (${userWinningCards.length} cards, ${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds}) [${normalWin} ETB Bingo + ${userJackpotShare} ETB Jackpot Hit!]${speedBonusPerWinner > 0 ? ' [Speed Bonus: +100 ETB for < 10 calls!]' : ''}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`
+                  ? `🔥 PROGRESSIVE JACKPOT (${totalJackpotAwarded} ETB) + Bingo Winner (${userWinningCards.length} cards, ${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds}) [${normalWin} ETB Bingo + ${userJackpotShare} ETB Jackpot Hit!]${speedBonusPerWinner > 0 ? ' [Speed Bonus: +100 ETB for < 10 calls!]' : ''}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`
                   : isSplit
                     ? `Split Pot Winner (${userIndex === 0 ? '64%' : '36%'}, ${userWinningCards.length} of ${totalWinningCards} cards, ${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds})${speedBonusPerWinner > 0 ? ' [Speed Bonus: +100 ETB for < 10 calls!]' : ''}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`
                     : `Bingo Solo Winner (${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds})${speedBonusPerWinner > 0 ? ' [Speed Bonus: +100 ETB for < 10 calls!]' : ''}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`;

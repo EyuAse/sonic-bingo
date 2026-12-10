@@ -197,6 +197,17 @@ router.post('/deposit', requireAuth, async (req: AuthenticatedRequest, res) => {
  * - Must complete at least 5 games before becoming eligible
  */
 async function verifyWithdrawalEligibility(userId: string) {
+  // 0. Require at least 1 qualifying real deposit (>= 50 ETB) before withdrawing bonus/game winnings
+  const depCheckRes = await query(`
+    SELECT GREATEST(
+      COALESCE((SELECT SUM(amount) FROM wallet_transactions WHERE user_id = $1 AND type = 'deposit' AND status = 'completed'), 0),
+      COALESCE((SELECT SUM(amount) FROM agent_deposit_requests WHERE player_id = $1 AND status = 'approved'), 0),
+      COALESCE((SELECT SUM(amount) FROM deposit_requests WHERE user_id = $1 AND status = 'approved'), 0)
+    ) AS total_deposited
+  `, [userId]);
+  const totalDeposited = parseFloat(depCheckRes.rows[0]?.total_deposited || '0');
+  const minQualifyingDeposit = 50;
+
   // 1. Check completed games count across BOTH Bingo and Fast Keno (player must complete at least 5 games)
   const [bingoGamesRes, kenoGamesRes] = await Promise.all([
     query(`
@@ -235,7 +246,10 @@ async function verifyWithdrawalEligibility(userId: string) {
   let eligible = true;
   let reason = '';
 
-  if (completedGames < requiredGames) {
+  if (totalDeposited < minQualifyingDeposit) {
+    eligible = false;
+    reason = `ገንዘብ ለማውጣት ቢያንስ 1 ጊዜ (${minQualifyingDeposit} ብር ወይም ከዚያ በላይ) ተቀማጭ ማድረግ አለብዎት። / You must make at least 1 qualifying deposit (${minQualifyingDeposit} ETB or more) before withdrawing.`;
+  } else if (completedGames < requiredGames) {
     eligible = false;
     reason = `A player must complete at least ${requiredGames} games before becoming eligible to withdraw. You have completed ${completedGames}/${requiredGames} games.`;
   } else if (todayWithdrawals >= maxDailyWithdrawals) {

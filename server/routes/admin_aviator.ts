@@ -10,49 +10,20 @@ import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest } from '../middleware/auth.ts';
 import { aviatorEngine } from '../game/AviatorGameEngine.ts';
 import { getFeatureFlag, updateFeatureFlag, FeatureFlagStatus } from '../services/featureFlags.ts';
-import { realPlayerSql } from '../utils/adminFilters.ts';
+import { realPlayerSql, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
 
 export const adminAviatorRouter = Router();
-
-function resolvePeriodBounds(period: string): { startIso: string; endIso: string; label: string } {
-  const now = new Date();
-  if (period === 'today') {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Today' };
-  }
-  if (period === 'yesterday') {
-    const start = new Date(now);
-    start.setDate(start.getDate() - 1);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setHours(23, 59, 59, 999);
-    return { startIso: start.toISOString(), endIso: end.toISOString(), label: 'Yesterday' };
-  }
-  if (period === 'week') {
-    const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Last 7 Days' };
-  }
-  if (period === 'month') {
-    const start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Last 30 Days' };
-  }
-  return {
-    startIso: new Date('2024-01-01T00:00:00.000Z').toISOString(),
-    endIso: now.toISOString(),
-    label: 'All Time'
-  };
-}
 
 adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const period = typeof req.query.period === 'string' ? req.query.period : 'today';
-    const { startIso, endIso, label } = resolvePeriodBounds(period);
+    const { startIso, endIso, label } = resolveEatPeriodBounds(period);
 
     const [betStatsRes, roundStatsRes, recentRoundsRes, flag] = await Promise.all([
       query<any>(
         `SELECT
            COUNT(DISTINCT b.user_id) AS unique_players,
+           COUNT(DISTINCT b.user_id) FILTER (WHERE b.status = 'cashed_out') AS winning_players,
            COUNT(*) AS bets_count,
            COUNT(*) FILTER (WHERE b.status = 'cashed_out') AS cashed_out_count,
            COUNT(*) FILTER (WHERE b.status = 'lost') AS lost_count,
@@ -62,7 +33,9 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
            COALESCE(SUM(b.bet_amount) FILTER (WHERE b.status NOT IN ('cancelled', 'refunded')), 0) AS total_turnover,
            COALESCE(SUM(b.bet_amount) FILTER (WHERE b.is_bonus = FALSE AND b.status NOT IN ('cancelled', 'refunded')), 0) AS cash_turnover,
            COALESCE(SUM(b.bet_amount) FILTER (WHERE b.is_bonus = TRUE AND b.status NOT IN ('cancelled', 'refunded')), 0) AS bonus_turnover,
-           COALESCE(SUM(b.payout_amount) FILTER (WHERE b.status = 'cashed_out' AND b.is_bonus = FALSE), 0) AS total_payouts,
+           COALESCE(SUM(b.payout_amount) FILTER (WHERE b.status = 'cashed_out'), 0) AS total_payouts,
+           COALESCE(SUM(b.payout_amount) FILTER (WHERE b.status = 'cashed_out' AND b.is_bonus = FALSE), 0) AS cash_payouts,
+           COALESCE(SUM(b.payout_amount) FILTER (WHERE b.status = 'cashed_out' AND b.is_bonus = TRUE), 0) AS bonus_payouts,
            COALESCE(AVG(b.cashout_multiplier) FILTER (WHERE b.status = 'cashed_out'), 0) AS avg_cashout_mult,
            COALESCE(MAX(b.cashout_multiplier) FILTER (WHERE b.status = 'cashed_out'), 0) AS max_cashout_mult,
            COALESCE(MAX(b.payout_amount) FILTER (WHERE b.status = 'cashed_out' AND b.is_bonus = FALSE), 0) AS max_single_win
@@ -118,7 +91,6 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
              JOIN users u ON b.user_id = u.id
              WHERE b.round_number = r.round_number
                AND b.status = 'cashed_out'
-               AND b.is_bonus = FALSE
                AND ${realPlayerSql('u')}
            ), 0) AS real_payout
          FROM aviator_rounds r
@@ -139,7 +111,11 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
     const cashTurnover = parseFloat(bRow.cash_turnover || '0');
     const bonusTurnover = parseFloat(bRow.bonus_turnover || '0');
     const totalPayouts = parseFloat(bRow.total_payouts || '0');
+    const cashPayouts = parseFloat(bRow.cash_payouts || '0');
+    const bonusPayouts = parseFloat(bRow.bonus_payouts || '0');
     const netProfitLoss = Number((cashTurnover - totalPayouts).toFixed(2));
+    const cashOnlyProfitLoss = Number((cashTurnover - cashPayouts).toFixed(2));
+    const totalWithBonusProfitLoss = Number((totalTurnover - totalPayouts).toFixed(2));
     const actualRtpPercent = cashTurnover > 0 ? Number(((totalPayouts / cashTurnover) * 100).toFixed(2)) : 0;
     const holdPercent = cashTurnover > 0 ? Number(((netProfitLoss / cashTurnover) * 100).toFixed(2)) : 0;
     const settledBets = (parseInt(bRow.cashed_out_count || '0', 10) || 0) + (parseInt(bRow.lost_count || '0', 10) || 0);
@@ -171,6 +147,7 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
       featureFlag: flag,
       kpis: {
         uniquePlayersCount: parseInt(bRow.unique_players || '0', 10),
+        winningPlayersCount: parseInt(bRow.winning_players || '0', 10),
         roundsSettled: parseInt(rRow.rounds_crashed || '0', 10),
         betsCount: parseInt(bRow.bets_count || '0', 10),
         cashedOutCount: parseInt(bRow.cashed_out_count || '0', 10),
@@ -180,9 +157,13 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
         bonusBetsCount: parseInt(bRow.bonus_bets || '0', 10),
         cashTurnover,
         bonusTurnover,
+        cashPayouts,
+        bonusPayouts,
         totalTurnover,
         totalPayouts,
         netProfitLoss,
+        cashOnlyProfitLoss,
+        totalWithBonusProfitLoss,
         actualRtpPercent,
         holdPercent,
         cashoutRatePercent,
@@ -206,9 +187,18 @@ adminAviatorRouter.get('/rounds', requireAdmin, async (req: AuthenticatedRequest
     const limit = Math.min(Math.max(parseInt(req.query.limit as string, 10) || 20, 1), 100);
     const offset = (page - 1) * limit;
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const period = typeof req.query.period === 'string' ? req.query.period : 'all';
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
 
     const whereClauses: string[] = [];
     const params: any[] = [];
+
+    if (period && period !== 'all') {
+      const { startIso, endIso } = resolveEatPeriodBounds(period, from, to);
+      params.push(startIso, endIso);
+      whereClauses.push(`COALESCE(r.crashed_at, r.started_at) >= $${params.length - 1} AND COALESCE(r.crashed_at, r.started_at) <= $${params.length}`);
+    }
 
     if (search) {
       params.push(`%${search}%`);
@@ -301,9 +291,18 @@ adminAviatorRouter.get('/bets', requireAdmin, async (req: AuthenticatedRequest, 
     const status = typeof req.query.status === 'string' ? req.query.status.trim() : 'all';
     const funding = typeof req.query.funding === 'string' ? req.query.funding.trim() : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const period = typeof req.query.period === 'string' ? req.query.period : 'all';
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
 
     const whereClauses: string[] = [realPlayerSql('u')];
     const params: any[] = [];
+
+    if (period && period !== 'all') {
+      const { startIso, endIso } = resolveEatPeriodBounds(period, from, to);
+      params.push(startIso, endIso);
+      whereClauses.push(`b.created_at >= $${params.length - 1} AND b.created_at <= $${params.length}`);
+    }
 
     if (status && status !== 'all') {
       params.push(status);

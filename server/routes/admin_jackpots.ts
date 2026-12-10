@@ -3,6 +3,7 @@ import { query, withTransaction } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest } from '../middleware/auth.ts';
 import { gameEngine } from '../game/BingoGameEngine.ts';
 import { io } from '../io.ts';
+import { realPlayerSql, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
 
 export const adminJackpotsRouter = Router();
 
@@ -14,80 +15,29 @@ const STAKE_ROOMS = [
 ];
 
 /**
- * Helper to compute precise ISO timestamps for timeframes.
+ * Helper to compute precise ISO timestamps for timeframes in Ethiopia Time (EAT, UTC+3).
  */
 function resolveTimeBounds(period: string, from?: string, to?: string): { startIso: string; endIso: string; prevStartIso: string; prevEndIso: string; label: string } {
-  const now = new Date();
+  const mappedPeriod = period === 'day' ? 'today' : period;
+  const { startIso, endIso } = resolveEatPeriodBounds(mappedPeriod, from, to);
+  const startMs = new Date(startIso).getTime();
+  const endMs = new Date(endIso).getTime();
+  const duration = Math.max(endMs - startMs, 86400000);
+  const prevStartIso = new Date(startMs - duration).toISOString();
+  const prevEndIso = new Date(startMs - 1).toISOString();
 
-  if (period === 'day') {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
+  const label =
+    mappedPeriod === 'today'
+      ? 'vs yesterday (EAT)'
+      : mappedPeriod === 'week'
+        ? 'vs previous 7 days (EAT)'
+        : mappedPeriod === 'month'
+          ? 'vs previous 30 days (EAT)'
+          : mappedPeriod === 'custom'
+            ? 'vs previous period (EAT)'
+            : 'all time';
 
-    const prevStart = new Date(start);
-    prevStart.setDate(prevStart.getDate() - 1);
-    const prevEnd = new Date(start);
-    prevEnd.setMilliseconds(-1);
-
-    return {
-      startIso: start.toISOString(),
-      endIso: now.toISOString(),
-      prevStartIso: prevStart.toISOString(),
-      prevEndIso: prevEnd.toISOString(),
-      label: 'vs yesterday'
-    };
-  }
-
-  if (period === 'week') {
-    const duration = 7 * 24 * 60 * 60 * 1000;
-    const start = new Date(now.getTime() - duration);
-    const prevStart = new Date(start.getTime() - duration);
-
-    return {
-      startIso: start.toISOString(),
-      endIso: now.toISOString(),
-      prevStartIso: prevStart.toISOString(),
-      prevEndIso: start.toISOString(),
-      label: 'vs previous 7 days'
-    };
-  }
-
-  if (period === 'month') {
-    const duration = 30 * 24 * 60 * 60 * 1000;
-    const start = new Date(now.getTime() - duration);
-    const prevStart = new Date(start.getTime() - duration);
-
-    return {
-      startIso: start.toISOString(),
-      endIso: now.toISOString(),
-      prevStartIso: prevStart.toISOString(),
-      prevEndIso: start.toISOString(),
-      label: 'vs previous 30 days'
-    };
-  }
-
-  if (period === 'custom' && from && to) {
-    const start = new Date(`${from}T00:00:00.000Z`);
-    const end = new Date(`${to}T23:59:59.999Z`);
-    const duration = Math.max(end.getTime() - start.getTime(), 86400000);
-    const prevStart = new Date(start.getTime() - duration);
-
-    return {
-      startIso: start.toISOString(),
-      endIso: end.toISOString(),
-      prevStartIso: prevStart.toISOString(),
-      prevEndIso: start.toISOString(),
-      label: 'vs previous period'
-    };
-  }
-
-  // Default: 'all'
-  return {
-    startIso: new Date(0).toISOString(),
-    endIso: now.toISOString(),
-    prevStartIso: new Date(0).toISOString(),
-    prevEndIso: new Date(0).toISOString(),
-    label: 'all time'
-  };
+  return { startIso, endIso, prevStartIso, prevEndIso, label };
 }
 
 /**
@@ -107,29 +57,33 @@ async function handleOverview(_req: AuthenticatedRequest, res: Response) {
       ORDER BY jp.room_id ASC
     `);
 
-    // 2. Fetch today's contributions across all rooms
+    const { startIso: eatTodayStartIso } = resolveEatPeriodBounds('today');
+
+    // 2. Fetch today's contributions across all rooms (EAT)
     const todayRes = await query(`
       SELECT COALESCE(SUM(jackpot_fee), 0) as today_contributed
       FROM game_rounds
-      WHERE started_at >= CURRENT_DATE AND jackpot_fee > 0
-    `);
+      WHERE started_at >= $1 AND jackpot_fee > 0
+    `, [eatTodayStartIso]);
     const contributedToday = parseFloat(todayRes.rows[0]?.today_contributed || '0');
 
-    // 3. Fetch awarded in last 30 days
+    // 3. Fetch real-player jackpot payouts in last 30 days (bot resets excluded = 0 ETB house loss)
     const awarded30dRes = await query(`
-      SELECT COALESCE(SUM(amount), 0) as awarded_30d
-      FROM jackpot_winners
-      WHERE won_at >= NOW() - INTERVAL '30 days'
+      SELECT COALESCE(SUM(jw.amount), 0) as awarded_30d
+      FROM jackpot_winners jw
+      JOIN users u ON jw.user_id = u.id
+      WHERE jw.won_at >= NOW() - INTERVAL '30 days'
+        AND ${realPlayerSql('u')}
     `);
     const awardedLast30Days = parseFloat(awarded30dRes.rows[0]?.awarded_30d || '0');
 
-    // 4. Fetch per-room added today
+    // 4. Fetch per-room added today (EAT)
     const roomTodayRes = await query(`
       SELECT room_id, COALESCE(SUM(jackpot_fee), 0) as added_today
       FROM game_rounds
-      WHERE started_at >= CURRENT_DATE AND jackpot_fee > 0
+      WHERE started_at >= $1 AND jackpot_fee > 0
       GROUP BY room_id
-    `);
+    `, [eatTodayStartIso]);
     const roomTodayMap = new Map(roomTodayRes.rows.map(r => [r.room_id, parseFloat(r.added_today || '0')]));
 
     // 5. Fetch 14-day history for the stacked chart
@@ -495,14 +449,16 @@ adminJackpotsRouter.get('/winners', requireAdmin, async (req: AuthenticatedReque
     const limitNum = exportCsv === 'true' ? 10000 : Math.min(Math.max(parseInt(limit, 10) || 25, 1), 100);
     const offset = (pageNum - 1) * limitNum;
 
-    // A. Query Overall KPIs
+    // A. Query Overall KPIs (Real players only — bot jackpot resets = 0 ETB real house loss)
     const [kpiRes, poolsRes] = await Promise.all([
       query(`
         SELECT 
-          COALESCE(SUM(amount), 0) as total_awarded,
-          COUNT(id) as jackpots_paid,
-          COALESCE(MAX(amount), 0) as largest_payout
-        FROM jackpot_winners
+          COALESCE(SUM(jw.amount), 0) as total_awarded,
+          COUNT(jw.id) as jackpots_paid,
+          COALESCE(MAX(jw.amount), 0) as largest_payout
+        FROM jackpot_winners jw
+        JOIN users u ON jw.user_id = u.id
+        WHERE ${realPlayerSql('u')}
       `),
       query(`SELECT room_id, balance, seed_amount FROM jackpot_pool`)
     ]);
@@ -511,13 +467,14 @@ adminJackpotsRouter.get('/winners', requireAdmin, async (req: AuthenticatedReque
     const jackpotsPaid = parseInt(kpiRes.rows[0]?.jackpots_paid || '0', 10);
     const largestPayout = parseFloat(kpiRes.rows[0]?.largest_payout || '0');
 
-    // Awaiting award: count pools where balance >= 500
+    // Awaiting award: count pools where balance >= room's target (500 / 1000 / 2500 / 5000)
     let awaitingCount = 0;
     let awaitingTotal = 0;
     for (const p of poolsRes.rows) {
       const liveRoom = gameEngine.getRoom(p.room_id);
       const bal = liveRoom?.jackpotPoolBalance !== undefined ? liveRoom.jackpotPoolBalance : parseFloat(p.balance || '0');
-      if (bal >= 500) {
+      const roomTarget = STAKE_ROOMS.find(s => s.id === p.room_id)?.defaultTarget || 500;
+      if (bal >= roomTarget) {
         awaitingCount++;
         awaitingTotal += bal;
       }
@@ -535,7 +492,7 @@ adminJackpotsRouter.get('/winners', requireAdmin, async (req: AuthenticatedReque
 
     if (searchQuery && searchQuery.trim()) {
       const q = `%${searchQuery.trim()}%`;
-      whereClauses.push(`(u.full_name ILIKE $${idx} OR u.phone ILIKE $${idx} OR jw.round_id::text ILIKE $${idx})`);
+      whereClauses.push(`(COALESCE(u.full_name, jw.winner_name, '') ILIKE $${idx} OR COALESCE(u.phone, '') ILIKE $${idx} OR jw.round_id::text ILIKE $${idx})`);
       values.push(q);
       idx++;
     }
@@ -546,12 +503,12 @@ adminJackpotsRouter.get('/winners', requireAdmin, async (req: AuthenticatedReque
     const countRes = await query(`
       SELECT COUNT(jw.id) as total_rows
       FROM jackpot_winners jw
-      JOIN users u ON jw.user_id = u.id
+      LEFT JOIN users u ON jw.user_id = u.id
       ${whereSql}
     `, values);
     const totalRows = parseInt(countRes.rows[0]?.total_rows || '0', 10);
 
-    // D. Fetch rows
+    // D. Fetch rows (include both real players and bot resets, clearly labeled)
     const winnersRes = await query(`
       SELECT 
         jw.id,
@@ -561,12 +518,13 @@ adminJackpotsRouter.get('/winners', requireAdmin, async (req: AuthenticatedReque
         jw.amount,
         jw.balls_count,
         jw.won_at,
-        u.full_name as winner_name,
+        COALESCE(u.full_name, jw.winner_name) as winner_name,
         u.phone as winner_phone,
         u.telegram_username,
+        COALESCE(u.is_bot, jw.user_id IS NULL) as is_bot_winner,
         gr.round_number
       FROM jackpot_winners jw
-      JOIN users u ON jw.user_id = u.id
+      LEFT JOIN users u ON jw.user_id = u.id
       LEFT JOIN game_rounds gr ON jw.round_id = gr.id
       ${whereSql}
       ORDER BY jw.won_at DESC
@@ -579,13 +537,14 @@ adminJackpotsRouter.get('/winners', requireAdmin, async (req: AuthenticatedReque
       roomId: w.room_id,
       stake: w.room_id === 'room-10' ? 10 : w.room_id === 'room-20' ? 20 : w.room_id === 'room-50' ? 50 : 100,
       userId: w.user_id,
-      winnerName: w.winner_name || 'Anonymous Player',
+      winnerName: w.winner_name || 'Bot Winner',
       winnerPhone: w.winner_phone || '—',
       telegramUsername: w.telegram_username ? `@${w.telegram_username}` : null,
       amount: parseFloat(w.amount || '0'),
       ballsCount: w.balls_count || 15,
       date: w.won_at,
-      status: 'Paid'
+      isBot: Boolean(w.is_bot_winner),
+      status: w.is_bot_winner ? 'Bot Reset (0 ETB Loss)' : 'Paid'
     }));
 
     if (exportCsv === 'true') {

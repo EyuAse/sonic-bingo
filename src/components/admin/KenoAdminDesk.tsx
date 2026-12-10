@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAdmin } from '../../context/AdminContext.tsx';
 import { useApp } from '../../context/AppContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import { PeriodFilterBar, type LedgerPeriodType } from './PeriodFilterBar.tsx';
 
 interface KenoAdminDeskProps {
   view: 'dashboard' | 'ledger';
@@ -22,13 +23,14 @@ const fmtTime = (iso?: string) => {
   if (!iso) return '—';
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '—';
-  return d.toLocaleString('en-US', {
+  return `${d.toLocaleString('en-US', {
+    timeZone: 'Africa/Addis_Ababa',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hour12: true
-  });
+  })} EAT`;
 };
 
 export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateView }) => {
@@ -45,6 +47,9 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
 
   // Ledger State
   const [ledgerTab, setLedgerTab] = useState<'rounds' | 'tickets'>('tickets');
+  const [ledgerPeriod, setLedgerPeriod] = useState<LedgerPeriodType>('today');
+  const [customFrom, setCustomFrom] = useState<string>(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Addis_Ababa' }));
+  const [customTo, setCustomTo] = useState<string>(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Addis_Ababa' }));
   const [searchQuery, setSearchQuery] = useState('');
   const [ticketStatusFilter, setTicketStatusFilter] = useState<'all' | 'won' | 'lost' | 'active'>('all');
   const [ticketFundingFilter, setTicketFundingFilter] = useState<'all' | 'cash' | 'bonus'>('all');
@@ -80,7 +85,10 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
       const res = await apiClient.admin.getKenoRounds({
         page: roundsPage,
         limit: 15,
-        search: searchQuery.trim() || undefined
+        search: searchQuery.trim() || undefined,
+        period: ledgerPeriod,
+        from: ledgerPeriod === 'custom' ? customFrom : undefined,
+        to: ledgerPeriod === 'custom' ? customTo : undefined
       });
       if (res && res.success) {
         setRoundsList(res.rounds || []);
@@ -91,7 +99,7 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
     } finally {
       setIsLoadingRounds(false);
     }
-  }, [roundsPage, searchQuery, showToast]);
+  }, [roundsPage, searchQuery, ledgerPeriod, customFrom, customTo, showToast]);
 
   const loadTickets = useCallback(async () => {
     try {
@@ -101,7 +109,10 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
         limit: 20,
         status: ticketStatusFilter,
         funding: ticketFundingFilter,
-        search: searchQuery.trim() || undefined
+        search: searchQuery.trim() || undefined,
+        period: ledgerPeriod,
+        from: ledgerPeriod === 'custom' ? customFrom : undefined,
+        to: ledgerPeriod === 'custom' ? customTo : undefined
       });
       if (res && res.success) {
         setTicketsList(res.tickets || []);
@@ -112,7 +123,7 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
     } finally {
       setIsLoadingTickets(false);
     }
-  }, [ticketsPage, ticketStatusFilter, ticketFundingFilter, searchQuery, showToast]);
+  }, [ticketsPage, ticketStatusFilter, ticketFundingFilter, searchQuery, ledgerPeriod, customFrom, customTo, showToast]);
 
   useEffect(() => {
     if (view === 'dashboard') {
@@ -249,14 +260,17 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
                 <span className={isProfit ? 'up' : 'dn'}>
                   {isProfit ? 'Cash Profit' : 'Cash Loss'} ({Number(kpis?.holdPercent || 0).toFixed(1)}% hold)
                 </span>
-                {' · '}Bonus Excluded: ETB {fmtETB(kpis?.bonusTurnover || 0)}
+                {' · '}
+                {Number(kpis?.bonusTurnover || 0) > 0
+                  ? `With Bonus: ${Number(kpis?.totalWithBonusProfitLoss || 0) >= 0 ? '+' : '-'}ETB ${fmtETB(Math.abs(Number(kpis?.totalWithBonusProfitLoss || 0)))}`
+                  : 'Real Cash Only (0 Bots)'}
               </div>
             </div>
 
             {/* Card 2: Unique Players & Tickets */}
             <div className="card">
-              <div className="lab">Players Who Played</div>
-              <div className="val">{fmtInt(kpis?.uniquePlayersCount || 0)}</div>
+              <div className="lab">Players &amp; Winners</div>
+              <div className="val">{fmtInt(kpis?.uniquePlayersCount || 0)} Played · {fmtInt(kpis?.winningPlayersCount || 0)} Won</div>
               <div className="tr">
                 <span className="up">{fmtInt(kpis?.ticketsCount || 0)} tickets</span>
                 {' · '}
@@ -377,6 +391,14 @@ export const KenoAdminDesk: React.FC<KenoAdminDeskProps> = ({ view, onNavigateVi
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <PeriodFilterBar
+                period={ledgerPeriod}
+                customFrom={customFrom}
+                customTo={customTo}
+                onPeriodChange={(p) => { setLedgerPeriod(p); setRoundsPage(1); setTicketsPage(1); }}
+                onCustomFromChange={(v) => { setCustomFrom(v); setRoundsPage(1); setTicketsPage(1); }}
+                onCustomToChange={(v) => { setCustomTo(v); setRoundsPage(1); setTicketsPage(1); }}
+              />
               <input
                 type="text"
                 className="enqu-panel-input"

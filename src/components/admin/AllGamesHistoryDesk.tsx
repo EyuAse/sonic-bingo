@@ -18,13 +18,14 @@ const fmtTime = (iso?: string) => {
   if (!iso) return '—';
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '—';
-  return d.toLocaleString('en-US', {
+  return `${d.toLocaleString('en-US', {
+    timeZone: 'Africa/Addis_Ababa',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hour12: true
-  });
+  })} EAT`;
 };
 
 export const AllGamesHistoryDesk: React.FC = () => {

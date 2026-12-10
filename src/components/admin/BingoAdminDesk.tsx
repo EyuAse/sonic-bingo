@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAdmin } from '../../context/AdminContext.tsx';
 import { useApp } from '../../context/AppContext.tsx';
 import { apiClient } from '../../services/apiClient.ts';
+import { PeriodFilterBar, type LedgerPeriodType } from './PeriodFilterBar.tsx';
 
 interface BingoAdminDeskProps {
   view: 'dashboard' | 'ledger';
@@ -22,13 +23,14 @@ const fmtTime = (iso?: string) => {
   if (!iso) return '—';
   const d = new Date(iso);
   if (isNaN(d.getTime())) return '—';
-  return d.toLocaleString('en-US', {
+  return `${d.toLocaleString('en-US', {
+    timeZone: 'Africa/Addis_Ababa',
     month: 'short',
     day: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     hour12: true
-  });
+  })} EAT`;
 };
 
 const fmtRoomLabel = (roomId?: string) => {
@@ -52,6 +54,9 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
 
   // Ledger State
   const [ledgerTab, setLedgerTab] = useState<'rounds' | 'tickets'>('rounds');
+  const [ledgerPeriod, setLedgerPeriod] = useState<LedgerPeriodType>('today');
+  const [customFrom, setCustomFrom] = useState<string>(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Addis_Ababa' }));
+  const [customTo, setCustomTo] = useState<string>(() => new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Addis_Ababa' }));
   const [roomFilter, setRoomFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,7 +94,10 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
         page: roundsPage,
         limit: 20,
         room: roomFilter,
-        search: searchQuery.trim() || undefined
+        search: searchQuery.trim() || undefined,
+        period: ledgerPeriod,
+        from: ledgerPeriod === 'custom' ? customFrom : undefined,
+        to: ledgerPeriod === 'custom' ? customTo : undefined
       });
       if (res && res.success) {
         setRoundsList(res.rounds || []);
@@ -100,7 +108,7 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
     } finally {
       setIsLoadingRounds(false);
     }
-  }, [roundsPage, roomFilter, searchQuery, showToast]);
+  }, [roundsPage, roomFilter, searchQuery, ledgerPeriod, customFrom, customTo, showToast]);
 
   const loadTickets = useCallback(async () => {
     try {
@@ -110,7 +118,10 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
         limit: 25,
         status: statusFilter,
         room: roomFilter,
-        search: searchQuery.trim() || undefined
+        search: searchQuery.trim() || undefined,
+        period: ledgerPeriod,
+        from: ledgerPeriod === 'custom' ? customFrom : undefined,
+        to: ledgerPeriod === 'custom' ? customTo : undefined
       });
       if (res && res.success) {
         setTicketsList(res.tickets || []);
@@ -121,7 +132,7 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
     } finally {
       setIsLoadingTickets(false);
     }
-  }, [ticketsPage, statusFilter, roomFilter, searchQuery, showToast]);
+  }, [ticketsPage, statusFilter, roomFilter, searchQuery, ledgerPeriod, customFrom, customTo, showToast]);
 
   useEffect(() => {
     if (view === 'dashboard') {
@@ -215,39 +226,70 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
 
       {view === 'dashboard' ? (
         <>
-          {/* 4 Executive Bingo KPIs */}
+          {/* 4 Client-Friendly Bingo KPIs */}
           <div className="grid g4">
             <div className="card d">
-              <div className="lab">True Bingo Cash Profit</div>
+              <div className="lab">House Real Cash Profit / Loss</div>
               <div className="val" style={{ color: isProfit ? '#4ade80' : '#f87171' }}>
                 {isProfit ? '+' : '-'}ETB {fmtETB(Math.abs(netProfit))}
               </div>
               <div className="tr">
-                <span className="up">Real 20% Fee: ETB {fmtETB(kpis?.totalPlatformFee || 0)}</span> · Bonus Excluded: ETB {fmtETB(kpis?.bonusStaked || 0)}
+                Real cash in minus paid to real winners &amp; refunds (Bots excluded)
               </div>
             </div>
 
             <div className="card">
-              <div className="lab">Real Cash Stakes</div>
+              <div className="lab">Real Player Bets (Cash)</div>
               <div className="val">ETB {fmtETB(kpis?.totalTurnover || 0)}</div>
               <div className="tr">
-                {fmtInt(kpis?.ticketsCount || 0)} cartelas · {fmtInt(kpis?.uniquePlayersCount || 0)} players · Bonus: ETB {fmtETB(kpis?.bonusStaked || 0)} · Display Pot: ETB {fmtETB(kpis?.displayPotVolume || 0)}
+                {fmtInt(kpis?.ticketsCount || 0)} cartelas · {fmtInt(kpis?.uniquePlayersCount || 0)} players · Bonus excluded: ETB {fmtETB(kpis?.bonusStaked || 0)}
               </div>
             </div>
 
             <div className="card">
-              <div className="lab">Real Winner Payouts</div>
+              <div className="lab">House Earnings (20% Fee + Bot Wins)</div>
+              <div className="val" style={{ color: '#047857' }}>
+                +ETB {fmtETB((kpis?.totalPlatformFee || 0) + (kpis?.botWonRetainedCash || 0))}
+              </div>
+              <div className="tr">
+                20% real fee: <b>ETB {fmtETB(kpis?.totalPlatformFee || 0)}</b> · Kept from bot wins: <b>ETB {fmtETB(kpis?.botWonRetainedCash || 0)}</b>
+              </div>
+            </div>
+
+            <div className="card">
+              <div className="lab">Paid Out to Real Winners</div>
               <div className="val">ETB {fmtETB(kpis?.totalPayouts || 0)}</div>
               <div className="tr">
-                {fmtInt(kpis?.wonTicketsCount || 0)} real wins · {fmtInt(kpis?.botWonRounds || 0)} bot-won rounds
+                {fmtInt(kpis?.winningPlayersCount || 0)} real winners ({fmtInt(kpis?.realWonRounds || 0)} rounds) · {fmtInt(kpis?.botWonRounds || 0)} bot-won rounds
+                {Number(kpis?.realJackpotPayouts || 0) > 0 && (
+                  <> · <span style={{ color: '#d97706', fontWeight: 700 }}>Jackpot (separate): ETB {fmtETB(kpis.realJackpotPayouts)} ({fmtInt(kpis?.realJackpotHits || 0)})</span></>
+                )}
+                {Number(kpis?.excessRefunds || 0) > 0 && (
+                  <> · <span style={{ color: '#dc2626', fontWeight: 700 }}>Duplicate Returns: -ETB {fmtETB(kpis.excessRefunds)}</span></>
+                )}
               </div>
             </div>
+          </div>
 
-            <div className="card">
-              <div className="lab">Rounds Completed</div>
-              <div className="val">{fmtInt(kpis?.completedRounds || 0)}</div>
-              <div className="tr">
-                of {fmtInt(kpis?.totalRounds || 0)} total rounds
+          {/* Simple 3-Step Money Flow Strip */}
+          <div className="card" style={{ marginTop: '14px', padding: '12px 16px', background: 'rgba(15, 23, 42, 0.03)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', fontSize: '13px' }}>
+              <div>
+                <span style={{ color: 'var(--mute)', fontWeight: 600 }}>1. Real Cash Bet by Players: </span>
+                <b style={{ color: '#047857' }}>+ETB {fmtETB(kpis?.totalTurnover || 0)}</b>
+                <span style={{ color: 'var(--mute)', marginLeft: '6px' }}>
+                  (20% fee ETB {fmtETB(kpis?.totalPlatformFee || 0)} + Bot-win kept ETB {fmtETB(kpis?.botWonRetainedCash || 0)})
+                </span>
+              </div>
+              <div>
+                <span style={{ color: 'var(--mute)', fontWeight: 600 }}>2. Paid to Real Winners &amp; Refunds: </span>
+                <b style={{ color: '#dc2626' }}>-ETB {fmtETB((kpis?.totalPayouts || 0) + (kpis?.excessRefunds || 0))}</b>
+              </div>
+              <div>
+                <span style={{ color: 'var(--mute)', fontWeight: 600 }}>3. Final House Profit / Loss: </span>
+                <b style={{ color: isProfit ? '#16a34a' : '#dc2626', fontSize: '14px' }}>
+                  {isProfit ? '+' : '-'}ETB {fmtETB(Math.abs(netProfit))}
+                </b>
               </div>
             </div>
           </div>
@@ -316,46 +358,79 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
               <table>
                 <thead>
                   <tr>
-                    <th>Round</th>
+                    <th>Round &amp; Time (EAT)</th>
                     <th>Room</th>
-                    <th>Phase</th>
-                    <th>Balls</th>
-                    <th>Tickets</th>
-                    <th>Real Stake</th>
-                    <th>Real Fee (20%)</th>
-                    <th>Real Payout</th>
-                    <th>Display Pot</th>
-                    <th>Winner</th>
-                    <th>Time</th>
+                    <th>Players</th>
+                    <th>Real Cash Bet</th>
+                    <th>20% Real Fee</th>
+                    <th>Round Winner</th>
+                    <th>Paid to Real Winner</th>
+                    <th>House Profit / Loss</th>
                   </tr>
                 </thead>
                 <tbody>
                   {recentRounds.length === 0 ? (
                     <tr>
-                      <td colSpan={10} style={{ textAlign: 'center', padding: '20px', color: 'var(--mute)' }}>
-                        No Bingo rounds recorded yet.
+                      <td colSpan={8} style={{ textAlign: 'center', padding: '20px', color: 'var(--mute)' }}>
+                        No Bingo rounds recorded in this period.
                       </td>
                     </tr>
                   ) : (
-                    recentRounds.map(r => (
-                      <tr key={r.id}>
-                        <td><b>#{r.roundNumber}</b></td>
-                        <td>{fmtRoomLabel(r.roomId)}</td>
-                        <td><span className="pillbox" style={{ fontSize: '11px' }}>{r.phase}</span></td>
-                        <td>{r.ballsCalled}</td>
-                        <td>{fmtInt(r.ticketsCount)} ({r.uniquePlayers}p)</td>
-                        <td><b>ETB {fmtETB(r.realStaked ?? 0)}</b></td>
-                        <td style={{ color: '#047857', fontWeight: 700 }}>ETB {fmtETB(r.realHouseCommission ?? 0)}</td>
-                        <td><b>ETB {fmtETB(r.realPayout ?? 0)}</b></td>
-                        <td style={{ fontSize: '12px', color: 'var(--mute)' }}>ETB {fmtETB(r.totalPot)}</td>
-                        <td>
-                          <span className="pillbox" style={{ fontSize: '11px' }}>
-                            {r.winnerType === 'bot' ? '🤖 Bot' : r.winnerType === 'real' ? '👤 Real' : '⏳'}
-                          </span>
-                        </td>
-                        <td style={{ fontSize: '12px', color: 'var(--mute)' }}>{fmtTime(r.settledAt)}</td>
-                      </tr>
-                    ))
+                    recentRounds.map(r => {
+                      const roundPnl = Number(r.houseProfitLoss ?? (Number(r.realStaked || 0) - Number(r.realPayout || 0)));
+                      const isRoundProfit = roundPnl >= 0;
+                      const kept80 = Math.max(0, Number(r.realStaked || 0) - Number(r.realHouseCommission || 0));
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <b>#{r.roundNumber}</b>
+                            <div style={{ fontSize: '11.5px', color: 'var(--mute)' }}>{fmtTime(r.settledAt)}</div>
+                          </td>
+                          <td>{fmtRoomLabel(r.roomId)}</td>
+                          <td>
+                            <b>{fmtInt(r.uniquePlayers)} Real</b>
+                            {Number(r.estimatedBots || 0) > 0 && (
+                              <div style={{ fontSize: '11.5px', color: 'var(--mute)' }}>+ {fmtInt(r.estimatedBots)} Bots</div>
+                            )}
+                          </td>
+                          <td>
+                            <b>ETB {fmtETB(r.realStaked ?? 0)}</b>
+                            <div style={{ fontSize: '11.5px', color: 'var(--mute)' }}>Display Pot: ETB {fmtETB(r.totalPot)}</div>
+                          </td>
+                          <td style={{ color: '#047857', fontWeight: 700 }}>
+                            ETB {fmtETB(r.realHouseCommission ?? 0)}
+                          </td>
+                          <td>
+                            <span
+                              className="pillbox"
+                              style={{
+                                fontSize: '11px',
+                                background: r.winnerType === 'real' ? 'rgba(22, 163, 74, 0.12)' : r.winnerType === 'bot' ? 'rgba(100, 116, 139, 0.14)' : undefined,
+                                color: r.winnerType === 'real' ? '#15803d' : undefined
+                              }}
+                            >
+                              {r.winnerType === 'bot' ? '🤖 Bot Won (House Kept)' : r.winnerType === 'real' ? '👤 Real Player Won' : '⏳ Pending'}
+                            </span>
+                            {r.winnerType === 'real' && Array.isArray(r.winnerNames) && r.winnerNames.length > 0 && (
+                              <div style={{ fontSize: '11.5px', color: 'var(--mute)', marginTop: '2px' }}>
+                                {r.winnerNames.slice(0, 2).join(', ')}
+                              </div>
+                            )}
+                          </td>
+                          <td><b>ETB {fmtETB(r.realPayout ?? 0)}</b></td>
+                          <td style={{ fontWeight: 700, color: isRoundProfit ? '#16a34a' : '#dc2626' }}>
+                            {isRoundProfit ? '+' : '-'}ETB {fmtETB(Math.abs(roundPnl))}
+                            <div style={{ fontSize: '11px', fontWeight: 500, color: 'var(--mute)' }}>
+                              {r.winnerType === 'bot'
+                                ? `${fmtETB(r.realHouseCommission ?? 0)} fee + ${fmtETB(kept80)} kept`
+                                : r.winnerType === 'real'
+                                  ? `${fmtETB(r.realStaked ?? 0)} bet − ${fmtETB(r.realPayout ?? 0)} paid`
+                                  : 'In progress'}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
                   )}
                 </tbody>
               </table>
@@ -383,6 +458,14 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
             </div>
 
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+              <PeriodFilterBar
+                period={ledgerPeriod}
+                customFrom={customFrom}
+                customTo={customTo}
+                onPeriodChange={(p) => { setLedgerPeriod(p); setRoundsPage(1); setTicketsPage(1); }}
+                onCustomFromChange={(v) => { setCustomFrom(v); setRoundsPage(1); setTicketsPage(1); }}
+                onCustomToChange={(v) => { setCustomTo(v); setRoundsPage(1); setTicketsPage(1); }}
+              />
               <select
                 className="enqu-panel-input"
                 style={{ width: 'auto', padding: '6px 10px', fontSize: '12.5px' }}

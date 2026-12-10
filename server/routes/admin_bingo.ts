@@ -2,44 +2,9 @@ import { Router, Response } from 'express';
 import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest } from '../middleware/auth.ts';
 import { gameEngine } from '../game/BingoGameEngine.ts';
-import { realPlayerSql } from '../utils/adminFilters.ts';
+import { realPlayerSql, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
 
 export const adminBingoRouter = Router();
-
-function resolvePeriodBounds(period: string): { startIso: string; endIso: string; label: string } {
-  const now = new Date();
-
-  if (period === 'today') {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Today' };
-  }
-
-  if (period === 'yesterday') {
-    const start = new Date(now);
-    start.setDate(start.getDate() - 1);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setHours(23, 59, 59, 999);
-    return { startIso: start.toISOString(), endIso: end.toISOString(), label: 'Yesterday' };
-  }
-
-  if (period === 'week') {
-    const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Last 7 Days' };
-  }
-
-  if (period === 'month') {
-    const start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Last 30 Days' };
-  }
-
-  return {
-    startIso: new Date('2024-01-01T00:00:00.000Z').toISOString(),
-    endIso: now.toISOString(),
-    label: 'All Time'
-  };
-}
 
 /**
  * GET /api/admin/bingo/overview?period=today|yesterday|week|month|all
@@ -48,12 +13,13 @@ function resolvePeriodBounds(period: string): { startIso: string; endIso: string
 adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const period = typeof req.query.period === 'string' ? req.query.period : 'today';
-    const { startIso, endIso, label } = resolvePeriodBounds(period);
+    const { startIso, endIso, label } = resolveEatPeriodBounds(period);
 
-    const [ticketStatsRes, realWinRes, roundStatsRes, recentRoundsRes] = await Promise.all([
+    const [ticketStatsRes, realWinRes, playedRes, realJackpotRes, roundStatsRes, recentRoundsRes] = await Promise.all([
       query(
         `SELECT
            COUNT(DISTINCT gt.user_id) as unique_players,
+           COUNT(DISTINCT gt.user_id) FILTER (WHERE gt.status = 'won') as winning_players,
            COUNT(*) as tickets_count,
            COUNT(*) FILTER (WHERE gt.status = 'won') as won_count,
            COUNT(*) FILTER (WHERE gt.status = 'lost') as lost_count,
@@ -71,7 +37,21 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
                THEN ROUND(gt.cash_amount * 0.024, 2)
                ELSE 0
              END
-           ), 0) as real_jackpot_fee
+           ), 0) as real_jackpot_fee,
+           COALESCE(SUM(gt.cash_amount) FILTER (
+             WHERE gt.status NOT IN ('cancelled', 'refunded')
+               AND gr.phase IN ('winner', 'ended')
+               AND jsonb_array_length(COALESCE(gr.winner_user_ids, '[]'::jsonb)) = 0
+           ), 0) as bot_won_real_cash,
+           COALESCE(SUM(
+             CASE WHEN gt.status NOT IN ('cancelled', 'refunded')
+               AND COALESCE(gr.platform_fee, 0) > 0
+               AND gr.phase IN ('winner', 'ended')
+               AND jsonb_array_length(COALESCE(gr.winner_user_ids, '[]'::jsonb)) = 0
+               THEN ROUND(gt.cash_amount * 0.20, 2)
+               ELSE 0
+             END
+           ), 0) as bot_won_real_fee
          FROM game_tickets gt
          JOIN users u ON gt.user_id = u.id
          LEFT JOIN game_rounds gr ON gt.round_id = gr.id
@@ -81,13 +61,31 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
       ),
       query(
         `SELECT
-           COALESCE(SUM(wt.amount), 0) as real_payouts
+           COALESCE(SUM(wt.amount) FILTER (WHERE wt.type = 'win' AND (wt.reference_code LIKE 'WIN-ARENA-%' OR (wt.description ILIKE '%Bingo%' AND wt.description NOT ILIKE '%Keno%'))), 0) as real_payouts,
+           COALESCE(SUM(wt.amount) FILTER (WHERE wt.type = 'bet' AND (wt.description ILIKE '%Birr Room%' OR wt.description ILIKE '%Cartela%' OR wt.description ILIKE '%Bingo%') AND wt.description NOT ILIKE '%Keno%' AND wt.description NOT ILIKE '%Aviator%'), 0) as wallet_bingo_bets,
+           COALESCE(SUM(wt.amount) FILTER (WHERE wt.type = 'refund' AND (wt.description ILIKE '%cartela%' OR wt.description ILIKE '%Birr Room%' OR wt.description ILIKE '%Bingo%') AND wt.description NOT LIKE 'Fast Keno%' AND wt.description NOT LIKE 'Withdrawal Refund%' AND wt.description NOT ILIKE '%Aviator%'), 0) as bingo_refunds
          FROM wallet_transactions wt
          JOIN users u ON wt.user_id = u.id
          WHERE wt.created_at >= $1 AND wt.created_at <= $2
-           AND ${realPlayerSql('u')}
-           AND wt.type = 'win'
-           AND (wt.reference_code LIKE 'WIN-ARENA-%' OR (wt.description ILIKE '%Bingo%' AND wt.description NOT ILIKE '%Keno%'))`,
+           AND ${realPlayerSql('u')}`,
+        [startIso, endIso]
+      ),
+      query(
+        `SELECT COALESCE(SUM(gt.bet_amount) FILTER (WHERE gt.status NOT IN ('cancelled', 'refunded')), 0) as played_total
+         FROM game_tickets gt
+         JOIN users u ON gt.user_id = u.id
+         WHERE gt.created_at >= $1 AND gt.created_at <= $2
+           AND ${realPlayerSql('u')}`,
+        [startIso, endIso]
+      ),
+      query(
+        `SELECT
+           COALESCE(SUM(jw.amount), 0) as real_jackpot_payouts,
+           COUNT(*) as real_jackpot_hits
+         FROM jackpot_winners jw
+         JOIN users u ON jw.user_id = u.id
+         WHERE jw.won_at >= $1 AND jw.won_at <= $2
+           AND ${realPlayerSql('u')}`,
         [startIso, endIso]
       ),
       query(
@@ -95,6 +93,7 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
            COUNT(*) as total_rounds,
            COUNT(*) FILTER (WHERE phase IN ('winner', 'ended')) as completed_rounds,
            COUNT(*) FILTER (WHERE phase IN ('winner', 'ended') AND jsonb_array_length(COALESCE(winner_user_ids, '[]'::jsonb)) = 0) as bot_won_rounds,
+           COUNT(*) FILTER (WHERE phase IN ('winner', 'ended') AND jsonb_array_length(COALESCE(winner_user_ids, '[]'::jsonb)) > 0) as real_won_rounds,
            COALESCE(SUM(total_pot), 0) as display_pot_volume
          FROM game_rounds
          WHERE created_at >= $1 AND created_at <= $2`,
@@ -114,9 +113,10 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
            gr.winner_cartelas,
            jsonb_array_length(COALESCE(gr.drawn_numbers, '[]'::jsonb)) as balls_called,
            COALESCE(gr.ended_at, gr.started_at, gr.created_at) as settled_at,
-           (SELECT COUNT(*) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as tickets_count,
-           (SELECT COUNT(DISTINCT gt.user_id) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as unique_players,
-           (SELECT COALESCE(SUM(gt.bet_amount), 0) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}) as real_staked,
+           (SELECT COUNT(*) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}) as tickets_count,
+           (SELECT COUNT(DISTINCT gt.user_id) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}) as unique_players,
+           (SELECT COALESCE(SUM(gt.cash_amount), 0) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}) as real_staked,
+           (SELECT COALESCE(SUM(gt.bonus_amount), 0) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}) as bonus_staked,
            (SELECT COALESCE(SUM(
              CASE WHEN gt.status = 'won'
                THEN ROUND(COALESCE(gr.winner_payout, 0) / GREATEST(jsonb_array_length(COALESCE(gr.winner_cartelas, '[]'::jsonb)), 1), 2)
@@ -124,8 +124,10 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
              END
            ), 0) FROM game_tickets gt JOIN users u ON gt.user_id = u.id WHERE gt.round_id = gr.id AND ${realPlayerSql('u')}) as real_payout
          FROM game_rounds gr
+         WHERE gr.created_at >= $1 AND gr.created_at <= $2
          ORDER BY gr.created_at DESC
-         LIMIT 10`
+         LIMIT 12`,
+        [startIso, endIso]
       )
     ]);
 
@@ -135,10 +137,21 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
 
     const totalTurnover = Number(parseFloat(t.real_turnover || '0').toFixed(2));
     const bonusStaked = Number(parseFloat(t.bonus_turnover || '0').toFixed(2));
-    const totalPayouts = Number(parseFloat(w.real_payouts || '0').toFixed(2));
+    const rawBingoPayouts = Number(parseFloat(w.real_payouts || '0').toFixed(2));
+    const realJackpotPayouts = Number(parseFloat(realJackpotRes.rows[0]?.real_jackpot_payouts || '0').toFixed(2));
+    const realJackpotHits = parseInt(realJackpotRes.rows[0]?.real_jackpot_hits || '0', 10);
+    const totalPayouts = Number(Math.max(0, rawBingoPayouts - realJackpotPayouts).toFixed(2));
     const totalPlatformFee = Number(parseFloat(t.real_platform_fee || '0').toFixed(2));
     const realJackpotFee = Number(parseFloat(t.real_jackpot_fee || '0').toFixed(2));
-    const netProfitLoss = Number((totalTurnover - totalPayouts).toFixed(2));
+    const botWonRealCash = Number(parseFloat(t.bot_won_real_cash || '0').toFixed(2));
+    const botWonRealFee = Number(parseFloat(t.bot_won_real_fee || '0').toFixed(2));
+    const botWonRetainedCash = Number(Math.max(0, botWonRealCash - botWonRealFee).toFixed(2));
+    const walletBingoBets = Number(parseFloat(w.wallet_bingo_bets || '0').toFixed(2));
+    const playedTotal = Number(parseFloat(playedRes.rows[0]?.played_total || '0').toFixed(2));
+    const bingoRefunds = Number(parseFloat(w.bingo_refunds || '0').toFixed(2));
+    const unplayedLobbyBets = Math.max(0, walletBingoBets - playedTotal);
+    const excessRefunds = Number(Math.max(0, bingoRefunds - unplayedLobbyBets).toFixed(2));
+    const netProfitLoss = Number((totalTurnover - totalPayouts - excessRefunds).toFixed(2));
     const displayPotVolume = Number(parseFloat(r.display_pot_volume || '0').toFixed(2));
     const botPotVolume = Number(Math.max(0, displayPotVolume - totalTurnover).toFixed(2));
 
@@ -167,6 +180,7 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
       rooms: roomsSnapshot,
       kpis: {
         uniquePlayersCount: parseInt(t.unique_players || '0', 10),
+        winningPlayersCount: parseInt(t.winning_players || '0', 10),
         totalRounds: parseInt(r.total_rounds || '0', 10),
         completedRounds: parseInt(r.completed_rounds || '0', 10),
         ticketsCount: parseInt(t.tickets_count || '0', 10),
@@ -176,34 +190,48 @@ adminBingoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest
         totalTurnover,
         bonusStaked,
         totalPayouts,
+        realJackpotPayouts,
+        realJackpotHits,
         totalPlatformFee,
+        botWonRetainedCash,
         realJackpotFee,
+        excessRefunds,
         netProfitLoss,
         displayPotVolume,
         botPotVolume,
-        botWonRounds: parseInt(r.bot_won_rounds || '0', 10)
+        botWonRounds: parseInt(r.bot_won_rounds || '0', 10),
+        realWonRounds: parseInt(r.real_won_rounds || '0', 10)
       },
       recentRounds: recentRoundsRes.rows.map(row => {
         const realStaked = Number(parseFloat(row.real_staked || '0').toFixed(2));
+        const bonusStakedRound = Number(parseFloat(row.bonus_staked || '0').toFixed(2));
         const realHouseCommission = parseFloat(row.platform_fee || '0') > 0
           ? Number((realStaked * 0.20).toFixed(2))
           : 0;
         const realPayout = Number(parseFloat(row.real_payout || '0').toFixed(2));
         const hasRealWinner = Array.isArray(row.winner_user_ids) && row.winner_user_ids.length > 0;
+        const totalPotNum = parseFloat(row.total_pot || '0');
+        const ticketsCountNum = parseInt(row.tickets_count || '0', 10);
+        const estimatedBots = row.room_id === 'room-10'
+          ? Math.max(0, Math.round(totalPotNum / 10) - ticketsCountNum)
+          : 0;
         return {
           id: row.id,
           roomId: row.room_id,
           roundNumber: parseInt(row.round_number || '0', 10),
           phase: row.phase,
           ballsCalled: parseInt(row.balls_called || '0', 10),
-          ticketsCount: parseInt(row.tickets_count || '0', 10),
+          ticketsCount: ticketsCountNum,
           uniquePlayers: parseInt(row.unique_players || '0', 10),
-          totalPot: parseFloat(row.total_pot || '0'),
+          estimatedBots,
+          totalPot: totalPotNum,
           platformFee: parseFloat(row.platform_fee || '0'),
           winnerPayout: parseFloat(row.winner_payout || '0'),
           realStaked,
+          bonusStaked: bonusStakedRound,
           realHouseCommission,
           realPayout,
+          houseProfitLoss: Number((realStaked - realPayout).toFixed(2)),
           winnerType: row.phase === 'ended' ? (hasRealWinner ? 'real' : 'bot') : 'pending',
           winnerNames: Array.isArray(row.winner_names) ? row.winner_names : [],
           settledAt: row.settled_at
@@ -226,9 +254,18 @@ adminBingoRouter.get('/rounds', requireAdmin, async (req: AuthenticatedRequest, 
     const offset = (page - 1) * limit;
     const room = typeof req.query.room === 'string' ? req.query.room.trim() : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const period = typeof req.query.period === 'string' ? req.query.period : 'all';
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
 
     const conditions: string[] = [];
     const params: any[] = [];
+
+    if (period && period !== 'all') {
+      const { startIso, endIso } = resolveEatPeriodBounds(period, from, to);
+      params.push(startIso, endIso);
+      conditions.push(`gr.created_at >= $${params.length - 1} AND gr.created_at <= $${params.length}`);
+    }
 
     if (['room-10', 'room-20', 'room-50', 'room-100'].includes(room)) {
       params.push(room);
@@ -324,9 +361,18 @@ adminBingoRouter.get('/tickets', requireAdmin, async (req: AuthenticatedRequest,
     const status = typeof req.query.status === 'string' ? req.query.status : 'all';
     const room = typeof req.query.room === 'string' ? req.query.room.trim() : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const period = typeof req.query.period === 'string' ? req.query.period : 'all';
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
 
     const conditions: string[] = [];
     const params: any[] = [];
+
+    if (period && period !== 'all') {
+      const { startIso, endIso } = resolveEatPeriodBounds(period, from, to);
+      params.push(startIso, endIso);
+      conditions.push(`gt.created_at >= $${params.length - 1} AND gt.created_at <= $${params.length}`);
+    }
 
     if (['won', 'lost', 'active', 'cancelled'].includes(status)) {
       params.push(status);
@@ -424,7 +470,7 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
     const limit = Math.min(Math.max(parseInt(req.query.limit as string, 10) || 25, 1), 100);
     const offset = (page - 1) * limit;
 
-    const { startIso, endIso, label } = resolvePeriodBounds(period);
+    const { startIso, endIso, label } = resolveEatPeriodBounds(period);
 
     const conditions: string[] = [`g.created_at >= $1`, `g.created_at <= $2`];
     const params: any[] = [startIso, endIso];

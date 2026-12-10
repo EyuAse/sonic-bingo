@@ -1,76 +1,12 @@
 import { Router, Response } from 'express';
 import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest } from '../middleware/auth.ts';
-import { realPlayerSql, nonTestUserSql } from '../utils/adminFilters.ts';
+import { realPlayerSql, nonTestUserSql, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
 
 export const adminCashflowRouter = Router();
 
-/**
- * Helper to compute precise ISO timestamps for standard periods.
- * Handles: 'today', 'yesterday', 'week' (7d), 'month' (30d), 'all', 'custom'.
- */
 function resolveTimeBounds(period: string, from?: string, to?: string): { startIso: string; endIso: string; label: string } {
-  const now = new Date();
-
-  if (period === 'today') {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    return {
-      startIso: start.toISOString(),
-      endIso: now.toISOString(),
-      label: 'Today'
-    };
-  }
-
-  if (period === 'yesterday') {
-    const start = new Date(now);
-    start.setDate(start.getDate() - 1);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setHours(23, 59, 59, 999);
-    return {
-      startIso: start.toISOString(),
-      endIso: end.toISOString(),
-      label: 'Yesterday'
-    };
-  }
-
-  if (period === 'week') {
-    const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return {
-      startIso: start.toISOString(),
-      endIso: now.toISOString(),
-      label: 'Last 7 Days'
-    };
-  }
-
-  if (period === 'month') {
-    const start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return {
-      startIso: start.toISOString(),
-      endIso: now.toISOString(),
-      label: 'Last 30 Days'
-    };
-  }
-
-  if (period === 'custom' && from && to) {
-    const start = new Date(from);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(to);
-    end.setHours(23, 59, 59, 999);
-    return {
-      startIso: start.toISOString(),
-      endIso: end.toISOString(),
-      label: `Custom (${from} - ${to})`
-    };
-  }
-
-  // Default 'all' (beginning of 2024 to now)
-  return {
-    startIso: new Date('2024-01-01T00:00:00.000Z').toISOString(),
-    endIso: now.toISOString(),
-    label: 'All Time'
-  };
+  return resolveEatPeriodBounds(period, from, to);
 }
 
 /**
@@ -246,7 +182,67 @@ adminCashflowRouter.get('/kpis', requireAdmin, async (req: AuthenticatedRequest,
 
     // Net Cashflow & Margins
     const netCashFlow = grossInflows - grossOutflows;
+    const playerNetCashFlow = Number((depTotal - withTotal - p2pTotal).toFixed(2));
     const netMarginPercent = grossInflows > 0 ? (netCashFlow / grossInflows) * 100 : 0;
+
+    // All-Games Real Cash P&L for the same period (including bonus-funded cash payouts & excess Bingo refunds)
+    const [bingoPnlRes, kenoPnlRes, aviatorPnlRes] = await Promise.all([
+      query(`
+        SELECT
+          COALESCE((SELECT SUM(gt.cash_amount) FROM game_tickets gt JOIN users u ON gt.user_id = u.id
+                    WHERE gt.created_at >= $1 AND gt.created_at <= $2 AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}), 0) AS staked,
+          COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt JOIN users u ON wt.user_id = u.id
+                    WHERE wt.created_at >= $1 AND wt.created_at <= $2 AND wt.type = 'win'
+                      AND (wt.reference_code LIKE 'WIN-ARENA-%' OR (wt.description ILIKE '%Bingo%' AND wt.description NOT ILIKE '%Keno%'))
+                      AND ${realPlayerSql('u')}), 0) AS won,
+          GREATEST(0,
+            COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt JOIN users u ON wt.user_id = u.id
+                      WHERE wt.created_at >= $1 AND wt.created_at <= $2 AND wt.type = 'refund'
+                        AND (wt.description ILIKE '%cartela%' OR wt.description ILIKE '%Birr Room%' OR wt.description ILIKE '%Bingo%')
+                        AND wt.description NOT LIKE 'Fast Keno%' AND wt.description NOT LIKE 'Withdrawal Refund%' AND wt.description NOT ILIKE '%Aviator%'
+                        AND ${realPlayerSql('u')}), 0)
+            - GREATEST(0,
+                COALESCE((SELECT SUM(wt.amount) FROM wallet_transactions wt JOIN users u ON wt.user_id = u.id
+                          WHERE wt.created_at >= $1 AND wt.created_at <= $2 AND wt.type = 'bet'
+                            AND (wt.description ILIKE '%Birr Room%' OR wt.description ILIKE '%Cartela%' OR wt.description ILIKE '%Bingo%')
+                            AND wt.description NOT ILIKE '%Keno%' AND wt.description NOT ILIKE '%Aviator%'
+                            AND ${realPlayerSql('u')}), 0)
+                - COALESCE((SELECT SUM(gt.bet_amount) FROM game_tickets gt JOIN users u ON gt.user_id = u.id
+                            WHERE gt.created_at >= $1 AND gt.created_at <= $2 AND gt.status NOT IN ('cancelled', 'refunded') AND ${realPlayerSql('u')}), 0)
+              )
+          ) AS excess_refunds
+      `, [startIso, endIso]),
+      query(`
+        SELECT
+          COALESCE(SUM(kt.bet_amount) FILTER (WHERE COALESCE(kt.is_bonus, false) = false), 0) AS staked,
+          COALESCE(SUM(kt.payout_amount), 0) AS won
+        FROM keno_tickets kt
+        JOIN users u ON kt.user_id = u.id
+        WHERE kt.created_at >= $1 AND kt.created_at <= $2 AND ${realPlayerSql('u')}
+      `, [startIso, endIso]),
+      query(`
+        SELECT
+          COALESCE(SUM(b.bet_amount) FILTER (WHERE COALESCE(b.is_bonus, false) = false AND b.status NOT IN ('cancelled', 'refunded')), 0) AS staked,
+          COALESCE(SUM(b.payout_amount) FILTER (WHERE b.status = 'cashed_out'), 0) AS won
+        FROM aviator_bets b
+        JOIN users u ON b.user_id = u.id
+        WHERE b.created_at >= $1 AND b.created_at <= $2 AND ${realPlayerSql('u')}
+      `, [startIso, endIso])
+    ]);
+
+    const bingoStaked = parseFloat(bingoPnlRes.rows[0]?.staked || '0');
+    const bingoWon = parseFloat(bingoPnlRes.rows[0]?.won || '0');
+    const excessBingoRefunds = parseFloat(bingoPnlRes.rows[0]?.excess_refunds || '0');
+    const bingoProfit = Number((bingoStaked - bingoWon - excessBingoRefunds).toFixed(2));
+
+    const kenoStaked = parseFloat(kenoPnlRes.rows[0]?.staked || '0');
+    const kenoWon = parseFloat(kenoPnlRes.rows[0]?.won || '0');
+    const kenoProfit = Number((kenoStaked - kenoWon).toFixed(2));
+
+    const aviatorStaked = parseFloat(aviatorPnlRes.rows[0]?.staked || '0');
+    const aviatorWon = parseFloat(aviatorPnlRes.rows[0]?.won || '0');
+    const aviatorProfit = Number((aviatorStaked - aviatorWon).toFixed(2));
+    const totalGamesProfit = Number((bingoProfit + kenoProfit + aviatorProfit).toFixed(2));
 
     // GGR & Gaming
     const houseCommission = parseFloat(gamingRes.rows[0]?.total_house_commission || '0');
@@ -308,8 +304,16 @@ adminCashflowRouter.get('/kpis', requireAdmin, async (req: AuthenticatedRequest,
         },
         netCashFlow: {
           amount: netCashFlow,
+          playerNetCashFlow,
           marginPercent: parseFloat(netMarginPercent.toFixed(2)),
           status: netCashFlow >= 0 ? 'surplus' : 'deficit'
+        },
+        gamesPnl: {
+          bingo: bingoProfit,
+          keno: kenoProfit,
+          aviator: aviatorProfit,
+          total: totalGamesProfit,
+          excessBingoRefunds
         },
         gaming: {
           ggr: houseCommission, // 20% Platform Commission

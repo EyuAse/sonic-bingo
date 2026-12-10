@@ -400,6 +400,13 @@ export const JackpotDesk: React.FC = () => {
             </div>
           </div>
 
+          {/* Plain-English Jackpot Rules Guide */}
+          <div className="j-card" style={{ marginBottom: '14px', padding: '12px 16px', background: 'rgba(234, 179, 8, 0.08)', border: '1px solid rgba(234, 179, 8, 0.28)' }}>
+            <div style={{ fontSize: '13px', lineHeight: 1.5 }}>
+              <b>How Players Win the Jackpot:</b> Each fee-enabled Bingo round puts <b>2.4%</b> of the pot into that room&apos;s pool (starting from <b>0 ETB</b>). When a room reaches its target (<b>10 ETB Room → 500 ETB</b> · <b>20 ETB Room → 1,000 ETB</b> · <b>50 ETB Room → 2,500 ETB</b> · <b>100 ETB VIP → 5,000 ETB</b>), the round winner wins the Jackpot on top of the round prize. <b>Bot wins in Room 10 reset the pool at 0 ETB real house loss.</b>
+            </div>
+          </div>
+
           {/* 4 Circular SVG Progress Ring Pool Cards (.j-grid .j-g4) */}
           <div className="j-grid j-g4">
             {(overview?.pools || []).map(p => {

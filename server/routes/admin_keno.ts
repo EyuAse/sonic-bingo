@@ -2,44 +2,9 @@ import { Router, Response } from 'express';
 import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest } from '../middleware/auth.ts';
 import { kenoEngine } from '../game/KenoGameEngine.ts';
-import { realPlayerSql } from '../utils/adminFilters.ts';
+import { realPlayerSql, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
 
 export const adminKenoRouter = Router();
-
-function resolvePeriodBounds(period: string): { startIso: string; endIso: string; label: string } {
-  const now = new Date();
-
-  if (period === 'today') {
-    const start = new Date(now);
-    start.setHours(0, 0, 0, 0);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Today' };
-  }
-
-  if (period === 'yesterday') {
-    const start = new Date(now);
-    start.setDate(start.getDate() - 1);
-    start.setHours(0, 0, 0, 0);
-    const end = new Date(start);
-    end.setHours(23, 59, 59, 999);
-    return { startIso: start.toISOString(), endIso: end.toISOString(), label: 'Yesterday' };
-  }
-
-  if (period === 'week') {
-    const start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Last 7 Days' };
-  }
-
-  if (period === 'month') {
-    const start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-    return { startIso: start.toISOString(), endIso: now.toISOString(), label: 'Last 30 Days' };
-  }
-
-  return {
-    startIso: new Date('2024-01-01T00:00:00.000Z').toISOString(),
-    endIso: now.toISOString(),
-    label: 'All Time'
-  };
-}
 
 /**
  * GET /api/admin/keno/overview?period=today|yesterday|week|month|all
@@ -48,24 +13,25 @@ function resolvePeriodBounds(period: string): { startIso: string; endIso: string
 adminKenoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const period = typeof req.query.period === 'string' ? req.query.period : 'today';
-    const { startIso, endIso, label } = resolvePeriodBounds(period);
+    const { startIso, endIso, label } = resolveEatPeriodBounds(period);
 
     const [ticketStatsRes, roundsCountRes, recentRoundsRes] = await Promise.all([
       query(
         `SELECT
            COUNT(DISTINCT kt.user_id) as unique_players,
+           COUNT(DISTINCT kt.user_id) FILTER (WHERE kt.status = 'won') as winning_players,
            COUNT(*) as tickets_count,
            COUNT(*) FILTER (WHERE kt.status = 'won') as won_count,
            COUNT(*) FILTER (WHERE kt.status = 'lost') as lost_count,
            COUNT(*) FILTER (WHERE kt.status = 'active') as active_count,
            COUNT(*) FILTER (WHERE kt.is_bonus = FALSE) as cash_tickets,
            COUNT(*) FILTER (WHERE kt.is_bonus = TRUE) as bonus_tickets,
-           COALESCE(SUM(kt.bet_amount), 0) as total_turnover,
-           COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = FALSE), 0) as cash_turnover,
-           COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = TRUE), 0) as bonus_turnover,
-           COALESCE(SUM(kt.payout_amount), 0) as total_payouts,
-           COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.is_bonus = FALSE), 0) as cash_payouts,
-           COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.is_bonus = TRUE), 0) as bonus_payouts
+           COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.status NOT IN ('cancelled', 'refunded')), 0) as total_turnover,
+           COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = FALSE AND kt.status NOT IN ('cancelled', 'refunded')), 0) as cash_turnover,
+           COALESCE(SUM(kt.bet_amount) FILTER (WHERE kt.is_bonus = TRUE AND kt.status NOT IN ('cancelled', 'refunded')), 0) as bonus_turnover,
+           COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.status = 'won'), 0) as total_payouts,
+           COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.is_bonus = FALSE AND kt.status = 'won'), 0) as cash_payouts,
+           COALESCE(SUM(kt.payout_amount) FILTER (WHERE kt.is_bonus = TRUE AND kt.status = 'won'), 0) as bonus_payouts
          FROM keno_tickets kt
          JOIN users u ON kt.user_id = u.id
          WHERE kt.created_at >= $1 AND kt.created_at <= $2
@@ -84,13 +50,37 @@ adminKenoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest,
         `SELECT
            r.round_number,
            r.status,
-           r.total_bets_count,
-           r.total_wagered,
-           r.total_payout,
            r.server_seed_hash,
            r.settled_at,
            r.started_at,
-           COALESCE((SELECT COUNT(DISTINCT t.user_id) FROM keno_tickets t WHERE t.round_number = r.round_number), 0) as unique_players
+           COALESCE((
+             SELECT COUNT(*) FROM keno_tickets t
+             JOIN users u ON t.user_id = u.id
+             WHERE t.round_number = r.round_number
+               AND t.status NOT IN ('cancelled', 'refunded')
+               AND ${realPlayerSql('u')}
+           ), 0) as real_tickets_count,
+           COALESCE((
+             SELECT COUNT(DISTINCT t.user_id) FROM keno_tickets t
+             JOIN users u ON t.user_id = u.id
+             WHERE t.round_number = r.round_number
+               AND ${realPlayerSql('u')}
+           ), 0) as unique_players,
+           COALESCE((
+             SELECT SUM(t.bet_amount) FROM keno_tickets t
+             JOIN users u ON t.user_id = u.id
+             WHERE t.round_number = r.round_number
+               AND t.is_bonus = FALSE
+               AND t.status NOT IN ('cancelled', 'refunded')
+               AND ${realPlayerSql('u')}
+           ), 0) as real_wagered,
+           COALESCE((
+             SELECT SUM(t.payout_amount) FROM keno_tickets t
+             JOIN users u ON t.user_id = u.id
+             WHERE t.round_number = r.round_number
+               AND t.status = 'won'
+               AND ${realPlayerSql('u')}
+           ), 0) as real_payout
          FROM keno_rounds r
          WHERE r.status = 'settled'
            AND COALESCE(r.settled_at, r.started_at) >= $1
@@ -108,17 +98,19 @@ adminKenoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest,
     const totalPayouts = parseFloat(tRow.total_payouts || '0');
     const cashPayouts = parseFloat(tRow.cash_payouts || '0');
     const bonusPayouts = parseFloat(tRow.bonus_payouts || '0');
-    const netProfitLoss = Number((cashTurnover - cashPayouts).toFixed(2));
-    const actualRtpPercent = cashTurnover > 0 ? Number(((cashPayouts / cashTurnover) * 100).toFixed(1)) : 0;
+    const netProfitLoss = Number((cashTurnover - totalPayouts).toFixed(2));
+    const cashOnlyProfitLoss = Number((cashTurnover - cashPayouts).toFixed(2));
+    const totalWithBonusProfitLoss = Number((totalTurnover - totalPayouts).toFixed(2));
+    const actualRtpPercent = cashTurnover > 0 ? Number(((totalPayouts / cashTurnover) * 100).toFixed(1)) : 0;
     const holdPercent = cashTurnover > 0 ? Number(((netProfitLoss / cashTurnover) * 100).toFixed(1)) : 0;
 
     const recentRounds = recentRoundsRes.rows.map(r => {
-      const wagered = parseFloat(r.total_wagered || '0');
-      const payout = parseFloat(r.total_payout || '0');
+      const wagered = parseFloat(r.real_wagered || '0');
+      const payout = parseFloat(r.real_payout || '0');
       return {
         roundNumber: parseInt(r.round_number, 10),
         status: r.status,
-        ticketsCount: parseInt(r.total_bets_count || '0', 10),
+        ticketsCount: parseInt(r.real_tickets_count || '0', 10),
         uniquePlayers: parseInt(r.unique_players || '0', 10),
         totalWagered: wagered,
         totalPayout: payout,
@@ -134,6 +126,7 @@ adminKenoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest,
       snapshot: kenoEngine.getAdminLiveSnapshot(),
       kpis: {
         uniquePlayersCount: parseInt(tRow.unique_players || '0', 10),
+        winningPlayersCount: parseInt(tRow.winning_players || '0', 10),
         roundsSettled: parseInt(roundsCountRes.rows[0]?.rounds_settled || '0', 10),
         ticketsCount: parseInt(tRow.tickets_count || '0', 10),
         wonTicketsCount: parseInt(tRow.won_count || '0', 10),
@@ -148,6 +141,8 @@ adminKenoRouter.get('/overview', requireAdmin, async (req: AuthenticatedRequest,
         totalTurnover,
         totalPayouts,
         netProfitLoss,
+        cashOnlyProfitLoss,
+        totalWithBonusProfitLoss,
         actualRtpPercent,
         holdPercent
       },
@@ -168,13 +163,23 @@ adminKenoRouter.get('/rounds', requireAdmin, async (req: AuthenticatedRequest, r
     const limit = Math.min(Math.max(parseInt(req.query.limit as string, 10) || 20, 1), 100);
     const offset = (page - 1) * limit;
     const search = typeof req.query.search === 'string' ? req.query.search.trim().replace(/^#/, '') : '';
+    const period = typeof req.query.period === 'string' ? req.query.period : 'all';
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
 
+    const conditions: string[] = [];
     const params: any[] = [];
-    let whereSql = '';
+    if (period && period !== 'all') {
+      const { startIso, endIso } = resolveEatPeriodBounds(period, from, to);
+      params.push(startIso, endIso);
+      conditions.push(`COALESCE(r.settled_at, r.started_at) >= $${params.length - 1} AND COALESCE(r.settled_at, r.started_at) <= $${params.length}`);
+    }
     if (search) {
       params.push(`%${search}%`);
-      whereSql = `WHERE r.round_number::text ILIKE $1 OR r.server_seed_hash ILIKE $1`;
+      const idx = params.length;
+      conditions.push(`(r.round_number::text ILIKE $${idx} OR r.server_seed_hash ILIKE $${idx})`);
     }
+    const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const [countRes, rowsRes] = await Promise.all([
       query(`SELECT COUNT(*) as total FROM keno_rounds r ${whereSql}`, params),
@@ -243,9 +248,18 @@ adminKenoRouter.get('/tickets', requireAdmin, async (req: AuthenticatedRequest, 
     const status = typeof req.query.status === 'string' ? req.query.status : 'all';
     const funding = typeof req.query.funding === 'string' ? req.query.funding : 'all';
     const search = typeof req.query.search === 'string' ? req.query.search.trim().replace(/^#/, '') : '';
+    const period = typeof req.query.period === 'string' ? req.query.period : 'all';
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
 
     const conditions: string[] = [];
     const params: any[] = [];
+
+    if (period && period !== 'all') {
+      const { startIso, endIso } = resolveEatPeriodBounds(period, from, to);
+      params.push(startIso, endIso);
+      conditions.push(`t.created_at >= $${params.length - 1} AND t.created_at <= $${params.length}`);
+    }
 
     if (status === 'won' || status === 'lost' || status === 'active') {
       params.push(status);

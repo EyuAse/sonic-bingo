@@ -129,6 +129,7 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       subItems: [
         { id: 'bingo-dashboard', label: 'Bingo Dashboard', statusTag: 'Live' },
         { id: 'bingo-ledger', label: 'Rounds & Tickets', statusTag: 'Audit' },
+        { id: 'jackpots', label: 'Jackpot & Winners', statusTag: 'Live' },
         { id: 'cartelas', label: 'Cartelas', statusTag: '600' }
       ]
     },
