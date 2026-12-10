@@ -395,6 +395,9 @@ export const BingoAdminDesk: React.FC<BingoAdminDeskProps> = ({ view, onNavigate
                           </td>
                           <td>
                             <b>ETB {fmtETB(r.realStaked ?? 0)}</b>
+                            {Number(r.bonusStaked || 0) > 0 && (
+                              <div style={{ fontSize: '11.5px', color: '#d97706', fontWeight: 600 }}>+ Bonus: ETB {fmtETB(r.bonusStaked)}</div>
+                            )}
                             <div style={{ fontSize: '11.5px', color: 'var(--mute)' }}>Display Pot: ETB {fmtETB(r.totalPot)}</div>
                           </td>
                           <td style={{ color: '#047857', fontWeight: 700 }}>

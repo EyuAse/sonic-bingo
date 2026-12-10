@@ -764,6 +764,14 @@ class BingoGameEngine {
         return { success: false, error: 'No active tickets in previous room to transfer' };
       }
 
+      const isTargetRoom10 = newRoom.id === 'room-10' || newRoom.id === ARENA_ROOM_ID || newRoom.id === 'default';
+      if (!isTargetRoom10 && userTickets.some(t => (t.bonusAmount || 0) > 0)) {
+        return {
+          success: false,
+          error: 'ቦነስ በ20/50/100 ብር ክፍሎች መጫወት አይቻልም (በ10 ብር ክፍል ብቻ ነው)። / Bonus-funded cartelas can only be played in the 10 ETB Room.'
+        };
+      }
+
       // Claim tickets synchronously BEFORE awaiting DB transaction to prevent double-refund race condition
       oldRoom.tickets.delete(userId);
 
@@ -797,13 +805,16 @@ class BingoGameEngine {
 
           const realBal = parseFloat(walletRes.rows[0].balance || '0');
           const bonusBal = parseFloat(walletRes.rows[0].bonus || '0');
-          const totalFunds = realBal + bonusBal;
+          const totalFunds = isTargetRoom10 ? (realBal + bonusBal) : realBal;
 
           if (totalFunds < extraCost) {
+            if (!isTargetRoom10) {
+              throw new Error(`ቦነስ በ20/50/100 ብር ክፍሎች መጫወት አይቻልም። እባክዎ ተቀማጭ ያድርጉ። / Rooms 20, 50 & 100 require Real Cash (${realBal.toFixed(2)}/${extraCost.toFixed(2)} ETB).`);
+            }
             throw new Error(`Insufficient funds for stake upgrade. Need ${extraCost.toFixed(2)} ETB extra.`);
           }
 
-          const deductFromBonus = Math.min(bonusBal, extraCost);
+          const deductFromBonus = isTargetRoom10 ? Math.min(bonusBal, extraCost) : 0;
           const deductFromReal = extraCost - deductFromBonus;
           const newReal = realBal - deductFromReal;
           const newBonus = bonusBal - deductFromBonus;
@@ -1059,15 +1070,19 @@ class BingoGameEngine {
           throw new Error('Wallet not found');
         }
 
+        const allowBonus = room.id === 'room-10' || room.id === ARENA_ROOM_ID || room.id === 'default';
         const realBal = parseFloat(walletRes.rows[0].balance || '0');
         const bonusBal = parseFloat(walletRes.rows[0].bonus || '0');
-        const totalFunds = realBal + bonusBal;
+        const totalFunds = allowBonus ? (realBal + bonusBal) : realBal;
 
         if (totalFunds < totalCost) {
+          if (!allowBonus) {
+            throw new Error(`ቦነስ በ20/50/100 ብር ክፍሎች መጫወት አይቻልም (በ10 ብር ክፍል ብቻ ነው)። እባክዎ ተቀማጭ ያድርጉ። / Bonus balance can only be used in the 10 ETB Room. Rooms 20, 50 & 100 require Real Cash (${realBal.toFixed(2)}/${totalCost.toFixed(2)} ETB).`);
+          }
           throw new Error(`Insufficient funds (${totalFunds.toFixed(2)} ETB). Need ${totalCost.toFixed(2)} ETB.`);
         }
 
-        const deductFromBonus = Math.min(bonusBal, totalCost);
+        const deductFromBonus = allowBonus ? Math.min(bonusBal, totalCost) : 0;
         const deductFromReal = totalCost - deductFromBonus;
 
         const newReal = realBal - deductFromReal;
