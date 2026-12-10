@@ -9,6 +9,7 @@ import { CashierDesk } from '../components/admin/CashierDesk.tsx';
 import { PlayerAccountsDesk } from '../components/admin/PlayerAccountsDesk.tsx';
 import { CartelasDesk } from '../components/admin/CartelasDesk.tsx';
 import { BingoAdminDesk } from '../components/admin/BingoAdminDesk.tsx';
+import { JackpotAnalyticsDesk } from '../components/admin/JackpotAnalyticsDesk.tsx';
 import { AllGamesHistoryDesk } from '../components/admin/AllGamesHistoryDesk.tsx';
 import { KenoAdminDesk } from '../components/admin/KenoAdminDesk.tsx';
 
@@ -41,6 +42,8 @@ const TAB_TITLES: Record<AdminTab, string> = {
   cartelas: '🗂️ 600 Cards',
   'bingo-dashboard': '🔴 Bingo Dashboard',
   'bingo-ledger': '🎟️ Bingo Rounds & Tickets',
+  'jackpot-dashboard': '👑 Jackpot Dashboard',
+  'jackpot-rounds': '🏆 Jackpot Rounds & Winners',
   'all-games': '🎮 All Games History',
   'keno-dashboard': '🎱 Keno Dashboard',
   'keno-ledger': '🎟️ Keno Rounds & Tickets',
@@ -85,6 +88,8 @@ export const AdminPage: React.FC = () => {
     activeTab === 'cartelas' ||
     activeTab === 'bingo-dashboard' ||
     activeTab === 'bingo-ledger' ||
+    activeTab === 'jackpot-dashboard' ||
+    activeTab === 'jackpot-rounds' ||
     activeTab === 'all-games' ||
     activeTab === 'keno-dashboard' ||
     activeTab === 'keno-ledger' ||
@@ -310,6 +315,12 @@ export const AdminPage: React.FC = () => {
           )}
           {activeTab === 'bingo-ledger' && (
             <BingoAdminDesk view="ledger" onNavigateView={setActiveTab} />
+          )}
+          {activeTab === 'jackpot-dashboard' && (
+            <JackpotAnalyticsDesk view="dashboard" onNavigateView={setActiveTab} />
+          )}
+          {activeTab === 'jackpot-rounds' && (
+            <JackpotAnalyticsDesk view="rounds" onNavigateView={setActiveTab} />
           )}
           {activeTab === 'all-games' && <AllGamesHistoryDesk />}
 

@@ -30,19 +30,17 @@ export const GrandJackpotContent: React.FC<GrandJackpotContentProps> = ({
   mode = 'modal',
   onClose
 }) => {
-  const { jackpotPool, setJackpotPool, setBetAmount } = useBingo();
+  const { betAmount, jackpotPool, jackpotTarget, setJackpotPool, setBetAmount } = useBingo();
   const { switchPage } = useApp();
   const { lang } = useLanguage();
 
-  const [poolAmount, setPoolAmount] = useState<number>(() => Math.max(jackpotPool || 0, 480));
+  const [poolAmount, setPoolAmount] = useState<number>(() => Math.max(jackpotPool || 0, 0));
   const [recentWinners, setRecentWinners] = useState<JackpotWinnerRecord[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
 
   // Sync pool amount whenever context jackpotPool updates
   useEffect(() => {
-    if (jackpotPool && jackpotPool > 0) {
-      setPoolAmount(jackpotPool);
-    }
+    setPoolAmount(jackpotPool ?? 0);
   }, [jackpotPool]);
 
   // Fetch live jackpot details & recent champions when active/visible
@@ -53,9 +51,9 @@ export const GrandJackpotContent: React.FC<GrandJackpotContentProps> = ({
     const fetchDetails = async () => {
       try {
         setLoading(true);
-        const res = await apiClient.public.getJackpotDetails();
+        const res = await apiClient.public.getJackpotDetails(`room-${betAmount || 10}`);
         if (isMounted && res && res.success) {
-          if (res.poolBalance !== undefined && res.poolBalance > 0) {
+          if (typeof res.poolBalance === 'number') {
             setPoolAmount(res.poolBalance);
             setJackpotPool?.(res.poolBalance);
           }
@@ -74,10 +72,10 @@ export const GrandJackpotContent: React.FC<GrandJackpotContentProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [active, setJackpotPool]);
+  }, [active, betAmount, setJackpotPool]);
 
   const currentPool = Math.max(poolAmount, jackpotPool ?? 0);
-  const targetThreshold = 500;
+  const targetThreshold = jackpotTarget || 500;
   const progressPercent = Math.min(100, Math.max(0, (currentPool / targetThreshold) * 100));
   const isReadyToDrop = currentPool >= targetThreshold;
   const etbRemaining = Math.max(0, targetThreshold - Math.floor(currentPool));

@@ -11,6 +11,8 @@ export type AdminTab =
   | 'bot-players'
   | 'bingo-dashboard'
   | 'bingo-ledger'
+  | 'jackpot-dashboard'
+  | 'jackpot-rounds'
   | 'all-games'
   | 'cartelas'
   | 'keno-dashboard'
@@ -129,8 +131,16 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       subItems: [
         { id: 'bingo-dashboard', label: 'Bingo Dashboard', statusTag: 'Live' },
         { id: 'bingo-ledger', label: 'Rounds & Tickets', statusTag: 'Audit' },
-        { id: 'jackpots', label: 'Jackpot & Winners', statusTag: 'Live' },
         { id: 'cartelas', label: 'Cartelas', statusTag: '600' }
+      ]
+    },
+    {
+      id: 'bingo-jackpot',
+      label: 'Jackpot',
+      iconPath: IC.jp,
+      subItems: [
+        { id: 'jackpot-dashboard', label: 'Jackpot Dashboard', statusTag: 'Live' },
+        { id: 'jackpot-rounds', label: 'Rounds & Winners', statusTag: 'Audit' }
       ]
     },
     {

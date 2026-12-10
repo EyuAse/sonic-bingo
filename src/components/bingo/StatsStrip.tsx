@@ -9,6 +9,7 @@ export const StatsStrip: React.FC = () => {
     betAmount,
     setBetAmount,
     jackpotPool,
+    jackpotTarget,
     prizePool,
     totalPot,
     playersCount,
@@ -108,7 +109,7 @@ export const StatsStrip: React.FC = () => {
             <span className="status-strip-lbl jackpot-lbl">{lang === 'am' ? 'ጃክፖት' : 'JACKPOT'}</span>
           </div>
           <span className="status-strip-val jackpot-val">
-            {Math.floor((jackpotPool && jackpotPool > 0) ? jackpotPool : 480)}/500
+            {Math.floor(jackpotPool ?? 0)}/{jackpotTarget || 500}
           </span>
         </div>
 

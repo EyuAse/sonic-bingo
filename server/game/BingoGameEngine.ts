@@ -3260,28 +3260,31 @@ class BingoGameEngine {
               if (def) def.jackpotPoolBalance = newPoolBal;
             }
           }
+          const jackpotTarget = getJackpotTargetForRoom(dbRoomId);
           io.emit('jackpot_update', {
             roomId: room.id,
             balance: room.jackpotPoolBalance,
             pool: room.jackpotPoolBalance,
+            targetThreshold: jackpotTarget,
             added: room.jackpotFee,
-            isJackpotActive: room.jackpotPoolBalance >= 500
+            isJackpotActive: room.jackpotPoolBalance >= jackpotTarget
           });
           if (isRoom10) {
             io.emit('jackpot_update', {
               roomId: 'room-10',
               balance: room.jackpotPoolBalance,
               pool: room.jackpotPoolBalance,
+              targetThreshold: jackpotTarget,
               added: room.jackpotFee,
-              isJackpotActive: room.jackpotPoolBalance >= 500
+              isJackpotActive: room.jackpotPoolBalance >= jackpotTarget
             });
           }
-          if (room.jackpotPoolBalance >= 500) {
+          if (room.jackpotPoolBalance >= jackpotTarget) {
             io.emit('jackpot_hit_active', {
               roomId: room.id,
               balance: room.jackpotPoolBalance,
               pool: room.jackpotPoolBalance,
-              threshold: 500
+              threshold: jackpotTarget
             });
             console.log(`🚨 [HIT JACKPOT ACTIVE] Room ${room.id} jackpot reached ${room.jackpotPoolBalance} ETB! The winner of the round will win this jackpot together with the Bingo Net Prize!`);
           }

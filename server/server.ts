@@ -371,38 +371,66 @@ app.get('/api/public/bonus-config', async (_req, res) => {
   }
 });
 
-// Public endpoint for live Progressive Jackpot 500 details & real recent winners
-app.get('/api/public/jackpot-details', async (_req, res) => {
+// Public endpoint for live Progressive Jackpot details & real recent winners (per room)
+app.get('/api/public/jackpot-details', async (req, res) => {
   try {
-    const liveRoom = gameEngine.getRoom('room-10');
+    const rawRoomId = typeof req.query.roomId === 'string' ? req.query.roomId.trim() : 'room-10';
+    const normalizedRoomId = ['room-10', 'room-20', 'room-50', 'room-100'].includes(rawRoomId)
+      ? rawRoomId
+      : 'room-10';
+    const ROOM_JACKPOT_TARGETS: Record<string, number> = {
+      'room-10': 500,
+      'room-20': 1000,
+      'room-50': 2500,
+      'room-100': 5000
+    };
+    const targetThreshold = ROOM_JACKPOT_TARGETS[normalizedRoomId] ?? 500;
+
+    const liveRoom = gameEngine.getRoom(normalizedRoomId);
     let poolBal = liveRoom?.jackpotPoolBalance;
 
     if (poolBal === undefined || isNaN(poolBal)) {
-      const poolRes = await query(`
-        SELECT room_id, balance, last_won_amount, last_won_at 
-        FROM jackpot_pool 
-        WHERE room_id IN ('room-10', 'arena') 
-        ORDER BY updated_at DESC 
-        LIMIT 1
-      `);
+      const poolRes = await query(
+        normalizedRoomId === 'room-10'
+          ? `SELECT room_id, balance, last_won_amount, last_won_at
+             FROM jackpot_pool
+             WHERE room_id IN ('room-10', 'arena')
+             ORDER BY updated_at DESC
+             LIMIT 1`
+          : `SELECT room_id, balance, last_won_amount, last_won_at
+             FROM jackpot_pool
+             WHERE room_id = $1
+             LIMIT 1`,
+        normalizedRoomId === 'room-10' ? [] : [normalizedRoomId]
+      );
       const poolRow = poolRes.rows[0];
-      poolBal = poolRow ? parseFloat(poolRow.balance || '0') : 480;
+      poolBal = poolRow ? parseFloat(poolRow.balance || '0') : 0;
     }
 
-    const winnersRes = await query(`
-      SELECT jw.id, jw.amount, jw.won_at, jw.balls_count,
-             COALESCE(jw.winner_name, u.full_name, 'Player') as winner_name
-      FROM jackpot_winners jw
-      LEFT JOIN users u ON jw.user_id = u.id
-      WHERE jw.room_id IN ('room-10', 'room_10', 'arena')
-      ORDER BY jw.won_at DESC
-      LIMIT 5
-    `);
+    const winnersRes = await query(
+      normalizedRoomId === 'room-10'
+        ? `SELECT jw.id, jw.amount, jw.won_at, jw.balls_count,
+                  COALESCE(jw.winner_name, u.full_name, 'Player') as winner_name
+           FROM jackpot_winners jw
+           LEFT JOIN users u ON jw.user_id = u.id
+           WHERE jw.room_id IN ('room-10', 'room_10', 'arena')
+           ORDER BY jw.won_at DESC
+           LIMIT 5`
+        : `SELECT jw.id, jw.amount, jw.won_at, jw.balls_count,
+                  COALESCE(jw.winner_name, u.full_name, 'Player') as winner_name
+           FROM jackpot_winners jw
+           LEFT JOIN users u ON jw.user_id = u.id
+           WHERE jw.room_id = $1
+           ORDER BY jw.won_at DESC
+           LIMIT 5`,
+      normalizedRoomId === 'room-10' ? [] : [normalizedRoomId]
+    );
 
     return res.json({
       success: true,
+      roomId: normalizedRoomId,
       poolBalance: poolBal,
-      targetThreshold: 500,
+      targetThreshold,
       recentWinners: winnersRes.rows.map(w => ({
         id: w.id,
         winnerName: w.winner_name,

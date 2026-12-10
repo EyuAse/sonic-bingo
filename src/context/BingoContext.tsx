@@ -71,8 +71,9 @@ interface BingoContextType {
   betAmount: number;
   setBetAmount: (amt: number) => void;
   jackpotPool: number;
+  jackpotTarget: number;
   setJackpotPool: (val: number) => void;
-  refreshJackpotPool: () => Promise<number>;
+  refreshJackpotPool: (roomId?: string) => Promise<number>;
   cardQuantity: number;
   setCardQuantity: (qty: number) => void;
   hasTicket: boolean;
@@ -310,25 +311,38 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   // Betting state (Stakes: 10, 20, 50, 100 Birr)
   const [betAmount, setBetAmountState] = useState<number>(10);
-  const [jackpotPool, setJackpotPool] = useState<number>(480);
+  const [jackpotPool, setJackpotPool] = useState<number>(0);
+  const [jackpotTarget, setJackpotTarget] = useState<number>(500);
 
-  const refreshJackpotPool = useCallback(async (): Promise<number> => {
+  const getRoomJackpotTarget = (roomId: string): number => {
+    if (roomId === 'room-20') return 1000;
+    if (roomId === 'room-50') return 2500;
+    if (roomId === 'room-100') return 5000;
+    return 500;
+  };
+
+  const refreshJackpotPool = useCallback(async (roomId?: string): Promise<number> => {
+    const targetRoomId = roomId || `room-${betAmount}`;
+    setJackpotTarget(getRoomJackpotTarget(targetRoomId));
     try {
-      const res = await apiClient.public.getJackpotDetails();
-      if (res && res.success && typeof res.poolBalance === 'number' && res.poolBalance > 0) {
+      const res = await apiClient.public.getJackpotDetails(targetRoomId);
+      if (res && res.success && typeof res.poolBalance === 'number') {
         setJackpotPool(res.poolBalance);
+        if (typeof res.targetThreshold === 'number' && res.targetThreshold > 0) {
+          setJackpotTarget(res.targetThreshold);
+        }
         return res.poolBalance;
       }
     } catch (err) {
       console.warn('⚠️ Could not refresh public jackpot details:', err);
     }
-    return 480;
-  }, []);
+    return 0;
+  }, [betAmount]);
 
-  // Initial fetch on mount across entire app (even before entering any room)
+  // Fetch jackpot balance whenever active stake room changes
   useEffect(() => {
-    refreshJackpotPool();
-  }, [refreshJackpotPool]);
+    refreshJackpotPool(`room-${betAmount}`);
+  }, [betAmount, refreshJackpotPool]);
 
   const [stakeRoomsSummary, setStakeRoomsSummary] = useState<Record<number, number>>({ 10: 0, 20: 0, 50: 0, 100: 0 });
   const [cardQuantity, setCardQuantityState] = useState<number>(1);
@@ -931,6 +945,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       if (typeof state.winnerPayout === 'number') setPrizePool(state.winnerPayout);
       else if (typeof state.totalPot === 'number') setPrizePool(state.totalPot);
       if (typeof state.jackpotPool === 'number') setJackpotPool(state.jackpotPool);
+      if (typeof state.jackpotTarget === 'number' && state.jackpotTarget > 0) setJackpotTarget(state.jackpotTarget);
 
       if (typeof state.waitingForPlayers === 'boolean') setWaitingForPlayers(state.waitingForPlayers);
       if (typeof state.waitingForOtherHouses === 'boolean') setWaitingForOtherHouses(state.waitingForOtherHouses);
@@ -1303,16 +1318,17 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       }
     });
 
-    // 9. Progressive Jackpot Live Updates & Hits
+    // 9. Progressive Jackpot Live Updates & Hits (strictly scoped to current roomId)
     const unsubJackpotUpdate = socketService.onJackpotUpdate((data: any) => {
-      if (data && (data.roomId === roomId || !data.roomId || (roomId === 'room-10' && (data.roomId === 'arena' || data.roomId === 'default')))) {
+      if (data && (data.roomId === roomId || (roomId === 'room-10' && (data.roomId === 'arena' || data.roomId === 'default')))) {
         const poolVal = typeof data.balance === 'number' ? data.balance : (typeof data.pool === 'number' ? data.pool : null);
         if (poolVal !== null) setJackpotPool(poolVal);
+        if (typeof data.targetThreshold === 'number' && data.targetThreshold > 0) setJackpotTarget(data.targetThreshold);
       }
     });
 
     const unsubJackpotWon = socketService.onJackpotWon((data: any) => {
-      if (data && (data.roomId === roomId || !data.roomId || (roomId === 'room-10' && (data.roomId === 'arena' || data.roomId === 'default')))) {
+      if (data && (data.roomId === roomId || (roomId === 'room-10' && (data.roomId === 'arena' || data.roomId === 'default')))) {
         const resetVal = typeof data.newPoolBalance === 'number' ? data.newPoolBalance : (typeof data.resetPool === 'number' ? data.resetPool : 0);
         setJackpotPool(resetVal);
         showToast(`🎰 💥 JACKPOT WON! ${data.winnerNames?.join(', ') || data.winnerName || 'Player'} won ${data.amount || data.jackpotAmount} ETB in ${data.ballsCount || data.calledCount} balls!`);
@@ -1320,7 +1336,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     });
 
     // Fetch initial jackpot balance for current room
-    refreshJackpotPool();
+    refreshJackpotPool(roomId);
 
     return () => {
       socketService.leaveRoom(roomId);
@@ -2198,6 +2214,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         betAmount,
         setBetAmount,
         jackpotPool,
+        jackpotTarget,
         setJackpotPool,
         refreshJackpotPool,
         cardQuantity,

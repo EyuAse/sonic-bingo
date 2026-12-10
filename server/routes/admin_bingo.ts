@@ -655,3 +655,187 @@ adminBingoRouter.get('/all-games', requireAdmin, async (req: AuthenticatedReques
     return res.status(500).json({ success: false, error: 'Failed to load All Games History' });
   }
 });
+
+/**
+ * GET /api/admin/bingo/jackpot-analytics?period=today|yesterday|week|month|all|custom&from=&to=&room=all&winnerType=all|real|bot&search=&page=1&limit=25
+ * Standalone Jackpot Dashboard & Rounds/Winners Audit (real-player-only P&L; bot resets = 0 ETB house loss).
+ */
+adminBingoRouter.get('/jackpot-analytics', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const period = typeof req.query.period === 'string' ? req.query.period : 'today';
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    const room = typeof req.query.room === 'string' ? req.query.room.trim() : 'all';
+    const winnerType = typeof req.query.winnerType === 'string' ? req.query.winnerType : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const page = Math.max(parseInt(req.query.page as string, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit as string, 10) || 25, 1), 100);
+    const offset = (page - 1) * limit;
+
+    const { startIso, endIso, label } = resolveEatPeriodBounds(period, from, to);
+
+    const ROOM_CONFIG = [
+      { id: 'room-10', name: '10 Birr Room', stake: 10, target: 500 },
+      { id: 'room-20', name: '20 Birr Room', stake: 20, target: 1000 },
+      { id: 'room-50', name: '50 Birr Room', stake: 50, target: 2500 },
+      { id: 'room-100', name: '100 Birr VIP', stake: 100, target: 5000 }
+    ];
+
+    const poolRes = await query(`SELECT room_id, balance, last_won_amount, last_won_at FROM jackpot_pool`);
+    const poolMap = new Map(poolRes.rows.map(r => [r.room_id, r]));
+
+    const pools = ROOM_CONFIG.map(cfg => {
+      const liveRoom = gameEngine.getRoom(cfg.id);
+      const dbRow = poolMap.get(cfg.id);
+      const balance = liveRoom?.jackpotPoolBalance !== undefined
+        ? Number(liveRoom.jackpotPoolBalance.toFixed(2))
+        : Number(parseFloat(dbRow?.balance || '0').toFixed(2));
+      return {
+        roomId: cfg.id,
+        name: cfg.name,
+        stake: cfg.stake,
+        balance,
+        target: cfg.target,
+        progressPercent: Number(Math.min(100, (balance / cfg.target) * 100).toFixed(1)),
+        lastWonAmount: parseFloat(dbRow?.last_won_amount || '0'),
+        lastWonAt: dbRow?.last_won_at || null
+      };
+    });
+
+    const totalLivePools = Number(pools.reduce((s, p) => s + p.balance, 0).toFixed(2));
+
+    const contribConditions: string[] = [
+      `gt.created_at >= $1`,
+      `gt.created_at <= $2`,
+      `gt.status NOT IN ('cancelled', 'refunded')`,
+      `COALESCE(gr.jackpot_fee, 0) > 0`,
+      realPlayerSql('u')
+    ];
+    const contribParams: any[] = [startIso, endIso];
+    if (['room-10', 'room-20', 'room-50', 'room-100'].includes(room)) {
+      contribParams.push(room);
+      contribConditions.push(`gr.room_id = $${contribParams.length}`);
+    }
+
+    const winnerKpiConditions: string[] = [`jw.won_at >= $1`, `jw.won_at <= $2`];
+    const winnerKpiParams: any[] = [startIso, endIso];
+    if (['room-10', 'room-20', 'room-50', 'room-100'].includes(room)) {
+      winnerKpiParams.push(room);
+      winnerKpiConditions.push(`jw.room_id = $${winnerKpiParams.length}`);
+    }
+
+    const rowConditions: string[] = [...winnerKpiConditions];
+    const rowParams: any[] = [...winnerKpiParams];
+    if (winnerType === 'real') {
+      rowConditions.push(`u.id IS NOT NULL AND ${realPlayerSql('u')}`);
+    } else if (winnerType === 'bot') {
+      rowConditions.push(`(u.id IS NULL OR COALESCE(u.is_bot, FALSE) = TRUE)`);
+    }
+    if (search) {
+      rowParams.push(`%${search}%`);
+      const idx = rowParams.length;
+      rowConditions.push(
+        `(COALESCE(u.full_name, jw.winner_name, '') ILIKE $${idx} OR COALESCE(u.phone, '') ILIKE $${idx} OR CAST(gr.round_number AS TEXT) ILIKE $${idx})`
+      );
+    }
+
+    const [contribRes, winnerKpiRes, countRes, rowsRes] = await Promise.all([
+      query(
+        `SELECT
+           COALESCE(SUM(ROUND(gt.cash_amount * 0.024, 2)), 0) as real_jackpot_collected,
+           COUNT(DISTINCT gt.round_id) as contributing_rounds
+         FROM game_tickets gt
+         JOIN users u ON gt.user_id = u.id
+         LEFT JOIN game_rounds gr ON gt.round_id = gr.id
+         WHERE ${contribConditions.join(' AND ')}`,
+        contribParams
+      ),
+      query(
+        `SELECT
+           COALESCE(SUM(jw.amount) FILTER (WHERE u.id IS NOT NULL AND ${realPlayerSql('u')}), 0) as real_jackpot_paid,
+           COUNT(*) FILTER (WHERE u.id IS NOT NULL AND ${realPlayerSql('u')}) as real_hits_count,
+           COUNT(*) FILTER (WHERE u.id IS NULL OR COALESCE(u.is_bot, FALSE) = TRUE) as bot_resets_count
+         FROM jackpot_winners jw
+         LEFT JOIN users u ON jw.user_id = u.id
+         WHERE ${winnerKpiConditions.join(' AND ')}`,
+        winnerKpiParams
+      ),
+      query(
+        `SELECT COUNT(*) as total
+         FROM jackpot_winners jw
+         LEFT JOIN users u ON jw.user_id = u.id
+         LEFT JOIN game_rounds gr ON jw.round_id = gr.id
+         WHERE ${rowConditions.join(' AND ')}`,
+        rowParams
+      ),
+      query(
+        `SELECT
+           jw.id,
+           jw.room_id,
+           jw.round_id,
+           jw.amount,
+           jw.balls_count,
+           jw.won_at,
+           COALESCE(u.full_name, jw.winner_name, 'Bot Winner') as winner_name,
+           COALESCE(u.phone, '—') as winner_phone,
+           COALESCE(u.is_bot, jw.user_id IS NULL) as is_bot,
+           gr.round_number,
+           gr.total_pot,
+           gr.winner_payout
+         FROM jackpot_winners jw
+         LEFT JOIN users u ON jw.user_id = u.id
+         LEFT JOIN game_rounds gr ON jw.round_id = gr.id
+         WHERE ${rowConditions.join(' AND ')}
+         ORDER BY jw.won_at DESC
+         LIMIT $${rowParams.length + 1} OFFSET $${rowParams.length + 2}`,
+        [...rowParams, limit, offset]
+      )
+    ]);
+
+    const realJackpotCollected = Number(parseFloat(contribRes.rows[0]?.real_jackpot_collected || '0').toFixed(2));
+    const contributingRounds = parseInt(contribRes.rows[0]?.contributing_rounds || '0', 10);
+    const realJackpotPaidOut = Number(parseFloat(winnerKpiRes.rows[0]?.real_jackpot_paid || '0').toFixed(2));
+    const realHitsCount = parseInt(winnerKpiRes.rows[0]?.real_hits_count || '0', 10);
+    const botResetsCount = parseInt(winnerKpiRes.rows[0]?.bot_resets_count || '0', 10);
+    const jackpotNetProfitLoss = Number((realJackpotCollected - realJackpotPaidOut).toFixed(2));
+    const totalCount = parseInt(countRes.rows[0]?.total || '0', 10);
+
+    return res.json({
+      success: true,
+      periodLabel: label,
+      pools,
+      kpis: {
+        realJackpotCollected,
+        contributingRounds,
+        realJackpotPaidOut,
+        realHitsCount,
+        botResetsCount,
+        jackpotNetProfitLoss,
+        totalLivePools
+      },
+      items: rowsRes.rows.map(r => {
+        const amt = parseFloat(r.amount || '0');
+        const isBot = Boolean(r.is_bot);
+        return {
+          id: r.id,
+          roomId: r.room_id,
+          roundNumber: r.round_number ? parseInt(r.round_number, 10) : null,
+          winnerName: r.winner_name,
+          winnerPhone: r.winner_phone,
+          isBot,
+          ballsCount: parseInt(r.balls_count || '0', 10),
+          amount: amt,
+          houseImpact: isBot ? 0 : -amt,
+          totalPot: parseFloat(r.total_pot || '0'),
+          wonAt: r.won_at
+        };
+      }),
+      totalCount,
+      page,
+      totalPages: Math.ceil(totalCount / limit) || 1
+    });
+  } catch (err: any) {
+    console.error('❌ [Admin Bingo Jackpot Analytics Error]:', err);
+    return res.status(500).json({ success: false, error: 'Failed to load Jackpot analytics' });
+  }
+});

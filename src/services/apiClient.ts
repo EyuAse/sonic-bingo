@@ -141,10 +141,11 @@ export const apiClient = {
       }>(res);
     },
 
-    async getJackpotDetails() {
-      const res = await fetch(`${API_BASE}/public/jackpot-details`);
+    async getJackpotDetails(roomId: string = 'room-10') {
+      const res = await fetch(`${API_BASE}/public/jackpot-details?roomId=${encodeURIComponent(roomId)}`);
       return handleResponse<{
         success: boolean;
+        roomId?: string;
         poolBalance: number;
         targetThreshold: number;
         recentWinners: Array<{
@@ -2084,6 +2085,41 @@ export const apiClient = {
       return handleResponse<{
         success: boolean;
         tickets: any[];
+        totalCount: number;
+        page: number;
+        totalPages: number;
+      }>(res);
+    },
+
+    async getBingoJackpotAnalytics(params?: {
+      period?: string;
+      from?: string;
+      to?: string;
+      room?: string;
+      winnerType?: string;
+      search?: string;
+      page?: number;
+      limit?: number;
+    }) {
+      const q = new URLSearchParams();
+      if (params?.period) q.set('period', params.period);
+      if (params?.from) q.set('from', params.from);
+      if (params?.to) q.set('to', params.to);
+      if (params?.room) q.set('room', params.room);
+      if (params?.winnerType) q.set('winnerType', params.winnerType);
+      if (params?.search) q.set('search', params.search);
+      if (params?.page) q.set('page', String(params.page));
+      if (params?.limit) q.set('limit', String(params.limit));
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/bingo/jackpot-analytics?${q.toString()}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        periodLabel: string;
+        pools: any[];
+        kpis: any;
+        items: any[];
         totalCount: number;
         page: number;
         totalPages: number;
