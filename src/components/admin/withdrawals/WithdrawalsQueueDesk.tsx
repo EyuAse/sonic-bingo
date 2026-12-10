@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { apiClient } from '../../../services/apiClient.ts';
+import { extractTransactionIdFromMessage } from '../../../utils/extractSmsTxId.ts';
 
 interface QueueItem {
   id: string | number;
@@ -162,13 +163,17 @@ export const WithdrawalsQueueDesk: React.FC<WithdrawalsQueueDeskProps> = ({
     setModalItem(null);
   };
 
+  const detectedTxId = extractTransactionIdFromMessage(payoutRef);
+  const hasSpacesInPayoutRef = /\s/.test(payoutRef.trim());
+  const effectivePayoutRef = hasSpacesInPayoutRef ? (detectedTxId || '') : (detectedTxId || payoutRef.trim());
+
   const handleConfirmApprove = async () => {
-    if (!modalItem) return;
+    if (!modalItem || !effectivePayoutRef) return;
     try {
       setSubmitting(true);
       const res = await apiClient.withdrawalsAdmin.approve(
         modalItem.id,
-        payoutRef.trim() || undefined,
+        effectivePayoutRef,
         undefined
       );
       if (res.success) {
@@ -626,14 +631,14 @@ export const WithdrawalsQueueDesk: React.FC<WithdrawalsQueueDeskProps> = ({
               </label>
             )}
 
-            {/* Payout Reference Input */}
+            {/* Payout Reference / Full SMS Paste Input */}
             <div style={{ marginTop: '14px' }}>
               <label style={{ display: 'block', fontSize: '13px', color: 'var(--mute)', fontWeight: 600, marginBottom: '6px' }}>
-                Payout reference (required)
+                Payout reference or paste full SMS (required)
               </label>
-              <input
-                type="text"
-                placeholder={`Transaction ID / Ref from ${modalItem.method}`}
+              <textarea
+                rows={2}
+                placeholder={`Paste full ${modalItem.method} confirmation SMS or enter Transaction ID...`}
                 value={payoutRef}
                 onChange={e => setPayoutRef(e.target.value)}
                 style={{
@@ -643,9 +648,60 @@ export const WithdrawalsQueueDesk: React.FC<WithdrawalsQueueDeskProps> = ({
                   borderRadius: '12px',
                   padding: '10px 12px',
                   fontWeight: 600,
-                  color: 'var(--ink)'
+                  color: 'var(--ink)',
+                  resize: 'vertical',
+                  fontFamily: 'inherit',
+                  fontSize: '13px'
                 }}
               />
+              {payoutRef.trim() && (
+                <div style={{ marginTop: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  {effectivePayoutRef ? (
+                    <>
+                      <span
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          background: 'rgba(22, 163, 74, 0.14)',
+                          color: '#15803d',
+                          fontSize: '12px',
+                          fontWeight: 700
+                        }}
+                      >
+                        ✅ Detected Transaction ID: {effectivePayoutRef}
+                      </span>
+                      {hasSpacesInPayoutRef && (
+                        <button
+                          type="button"
+                          className="w-btn"
+                          style={{ padding: '3px 9px', fontSize: '11.5px' }}
+                          onClick={() => setPayoutRef(effectivePayoutRef)}
+                        >
+                          Keep ID Only
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <span
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        padding: '4px 10px',
+                        borderRadius: '999px',
+                        background: 'rgba(217, 119, 6, 0.14)',
+                        color: '#b45309',
+                        fontSize: '12px',
+                        fontWeight: 600
+                      }}
+                    >
+                      ⚠️ Could not detect Transaction ID — paste full confirmation SMS or enter ID directly
+                    </span>
+                  )}
+                </div>
+              )}
               <div className="w-tr" style={{ marginTop: '8px' }}>
                 Approving marks the request as settled and sends an instant Telegram confirmation DM to the player.
               </div>
@@ -663,7 +719,7 @@ export const WithdrawalsQueueDesk: React.FC<WithdrawalsQueueDeskProps> = ({
               <button
                 type="button"
                 className="w-btn k"
-                disabled={submitting || !payoutRef.trim() || (modalItem.failedChecksCount > 0 && !warningsAck)}
+                disabled={submitting || !effectivePayoutRef || (modalItem.failedChecksCount > 0 && !warningsAck)}
                 onClick={handleConfirmApprove}
                 style={{ padding: '8px 18px', fontSize: '13.5px' }}
               >
