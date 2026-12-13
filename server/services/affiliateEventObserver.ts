@@ -89,8 +89,7 @@ export async function attributeVerifiedTelegramUserFromPending(params: {
 
     const txResult = await withTransaction(async (client) => {
       const userRes = await client.query(
-        `SELECT id, telegram_id, phone, affiliate_id,
-                (last_login_at > created_at + INTERVAL '2 seconds') AS has_repeat_login
+        `SELECT id, telegram_id, phone, affiliate_id, created_at
          FROM users WHERE id = $1 FOR UPDATE`,
         [userId]
       );
@@ -100,14 +99,23 @@ export async function attributeVerifiedTelegramUserFromPending(params: {
       const tgId = params.telegramId ?? u.telegram_id;
       if (!tgId) return null;
 
-      // Consume pending entry atomically (single-use)
+      // Read pending referral first — do NOT delete until eligibility checks conclude
       const pendingRes = await client.query(
-        `DELETE FROM affiliate_tg_pending WHERE telegram_id = $1 RETURNING affiliate_id`,
+        `SELECT affiliate_id FROM affiliate_tg_pending WHERE telegram_id = $1 FOR UPDATE`,
         [tgId]
       );
       if (pendingRes.rows.length === 0) return null;
 
-      if (!wasNewRegistration || u.affiliate_id || u.has_repeat_login) {
+      if (u.affiliate_id) {
+        await client.query(`DELETE FROM affiliate_tg_pending WHERE telegram_id = $1`, [tgId]);
+        return null;
+      }
+
+      const isFreshAccount =
+        u.created_at && Date.now() - new Date(u.created_at).getTime() <= 30 * 60 * 1000;
+      if (!wasNewRegistration && !isFreshAccount) {
+        await client.query(`DELETE FROM affiliate_tg_pending WHERE telegram_id = $1`, [tgId]);
+        console.warn(`⚠️ [Affiliate TG Pending Skipped] existing_account user=${userId}`);
         return null;
       }
 
@@ -116,15 +124,20 @@ export async function attributeVerifiedTelegramUserFromPending(params: {
         `SELECT id, phone, status, approval_status FROM affiliates WHERE id = $1 LIMIT 1`,
         [affiliateId]
       );
-      if (affRes.rows.length === 0) return null;
+      if (affRes.rows.length === 0) {
+        await client.query(`DELETE FROM affiliate_tg_pending WHERE telegram_id = $1`, [tgId]);
+        return null;
+      }
       const aff = affRes.rows[0];
       if (aff.status !== 'active' || aff.approval_status !== 'approved') {
+        await client.query(`DELETE FROM affiliate_tg_pending WHERE telegram_id = $1`, [tgId]);
         return null;
       }
 
       const normPlayerPhone = normalizeEthiopianPhone(params.verifiedPhone || u.phone || '');
       const normAffPhone = normalizeEthiopianPhone(aff.phone || '');
       if (normPlayerPhone && normAffPhone && normPlayerPhone === normAffPhone) {
+        await client.query(`DELETE FROM affiliate_tg_pending WHERE telegram_id = $1`, [tgId]);
         return null; // Self-referral blocked
       }
 
@@ -135,6 +148,7 @@ export async function attributeVerifiedTelegramUserFromPending(params: {
           [userId, normPlayerPhone, altPhone]
         );
         if (dupPhoneRes.rows.length > 0) {
+          await client.query(`DELETE FROM affiliate_tg_pending WHERE telegram_id = $1`, [tgId]);
           return null; // Phone already belongs to another player
         }
       }
@@ -148,6 +162,8 @@ export async function attributeVerifiedTelegramUserFromPending(params: {
       );
       const history = historyRes.rows[0];
       if (history?.has_deposits || history?.has_tickets || history?.has_non_bonus_tx) {
+        await client.query(`DELETE FROM affiliate_tg_pending WHERE telegram_id = $1`, [tgId]);
+        console.warn(`⚠️ [Affiliate TG Pending Skipped] prior_activity user=${userId}`);
         return null;
       }
 
@@ -157,6 +173,7 @@ export async function attributeVerifiedTelegramUserFromPending(params: {
       );
       if (updateRes.rowCount === 0) return null;
 
+      await client.query(`DELETE FROM affiliate_tg_pending WHERE telegram_id = $1`, [tgId]);
       return { affiliateId };
     });
 

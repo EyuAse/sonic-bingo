@@ -237,14 +237,12 @@ publicAffiliatesRouter.post('/attribute-player', requireAuth, async (req: Authen
         return { attributed: false, alreadyAttributed: true };
       }
 
-      // Industry-standard signup-only attribution: require fresh brand-new signup signal & zero prior history
+      // Industry-standard signup-only attribution: fresh signup signal OR DB-backed <= 30m fresh account (survives restarts)
       const isFreshSignupEvent = consumeVerifiedNewSignup(userId);
-      const isRestartFallback =
-        !isFreshSignupEvent &&
-        process.uptime() < 30 &&
-        Date.now() - new Date(u.created_at).getTime() <= 30 * 1000;
+      const isFreshDbAccount =
+        u.created_at && Date.now() - new Date(u.created_at).getTime() <= 30 * 60 * 1000;
 
-      if ((!isFreshSignupEvent && !isRestartFallback) || u.has_repeat_login) {
+      if (!isFreshSignupEvent && !isFreshDbAccount) {
         return { attributed: false, reason: 'existing_account' };
       }
 
