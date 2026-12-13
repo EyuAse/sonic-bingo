@@ -7,6 +7,8 @@ export type AgentDeskTab =
   | 'commission'
   | 'cash_out'
   | 'players'
+  | 'transfer_fund'
+  | 'fund_history'
   | 'payment_rails'
   | 'profile';
 
@@ -45,6 +47,8 @@ export const AgentSidebar: React.FC<AgentSidebarProps> = ({
   }> = [
     { id: 'overview', label: 'Dashboard', icon: 'fa-solid fa-table-cells-large' },
     { id: 'players', label: 'Players', icon: 'fa-solid fa-user-group' },
+    { id: 'transfer_fund', label: 'Transfer Fund', icon: 'fa-solid fa-paper-plane' },
+    { id: 'fund_history', label: 'Fund History', icon: 'fa-solid fa-clock-rotate-left' },
     { id: 'deposit_requests', label: 'Deposits', icon: 'fa-solid fa-arrow-down-to-bracket', badge: pendingRequestsCount },
     { id: 'recharge', label: 'Recharge Requests', icon: 'fa-solid fa-plus' },
     { id: 'commission', label: 'Referral Bonus', icon: 'fa-solid fa-gift' },

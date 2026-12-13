@@ -12,6 +12,8 @@ import { AgentDepositRequestsDesk } from '../components/agent/AgentDepositReques
 import { AgentCommissionDesk } from '../components/agent/AgentCommissionDesk.tsx';
 import { AgentRechargeDesk } from '../components/agent/AgentRechargeDesk.tsx';
 import { AgentPlayersDesk } from '../components/agent/AgentPlayersDesk.tsx';
+import { AgentTransferFundDesk } from '../components/agent/AgentTransferFundDesk.tsx';
+import { AgentFundHistoryDesk } from '../components/agent/AgentFundHistoryDesk.tsx';
 import { AgentPaymentRailsDesk } from '../components/agent/AgentPaymentRailsDesk.tsx';
 import { AgentProfileDesk } from '../components/agent/AgentProfileDesk.tsx';
 import { socketService } from '../services/socketService.ts';
@@ -393,6 +395,24 @@ export const AgentPortalPage: React.FC = () => {
             <AgentPlayersDesk
               agentProfile={profile}
               onQuickDeposit={() => setActiveTab('deposit_requests')}
+              showToast={showToast}
+              openMobile={() => setIsMobileOpen(true)}
+            />
+          )}
+
+          {/* Desk 3b: Share Wallet / Transfer Fund (10 - 1,000 ETB) */}
+          {activeTab === 'transfer_fund' && (
+            <AgentTransferFundDesk
+              agentProfile={profile}
+              onTransferCompleted={loadAgentData}
+              showToast={showToast}
+              openMobile={() => setIsMobileOpen(true)}
+            />
+          )}
+
+          {/* Desk 3c: Agent Fund Transfer History (Daily / Weekly / Monthly EAT) */}
+          {activeTab === 'fund_history' && (
+            <AgentFundHistoryDesk
               showToast={showToast}
               openMobile={() => setIsMobileOpen(true)}
             />

@@ -1606,6 +1606,62 @@ export const apiClient = {
       return handleResponse<{ success: boolean; recharges: any[] }>(res);
     },
 
+    // Agent -> Player Fund Transfers Ledger
+    async getAgentsFunds(params: {
+      period?: string;
+      from?: string;
+      to?: string;
+      agentId?: string;
+      search?: string;
+      page?: number;
+      limit?: number;
+    } = {}) {
+      const adminHeaders = await getAdminAuthHeader();
+      const qs = new URLSearchParams();
+      if (params.period) qs.append('period', params.period);
+      if (params.from) qs.append('from', params.from);
+      if (params.to) qs.append('to', params.to);
+      if (params.agentId && params.agentId !== 'all') qs.append('agentId', params.agentId);
+      if (params.search && params.search.trim()) qs.append('search', params.search.trim());
+      if (params.page) qs.append('page', String(params.page));
+      if (params.limit) qs.append('limit', String(params.limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`${API_BASE}/admin/agents/funds${suffix}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        period: string;
+        periodLabel: string;
+        summary: {
+          totalAmount: number;
+          transferCount: number;
+          activeAgentsCount: number;
+          uniqueRecipientsCount: number;
+          todayTotal: number;
+          weekTotal: number;
+          monthTotal: number;
+        };
+        agents: Array<{ id: string; userId: string; agentCode: string; fullName: string }>;
+        transfers: Array<{
+          id: string;
+          amount: number;
+          creditedWallet: string;
+          status: string;
+          createdAt: string;
+          agentProfileId: string;
+          agentCode: string;
+          agentName: string;
+          agentPhone: string;
+          recipientId: string;
+          recipientName: string;
+          recipientUsername: string | null;
+          recipientPhone: string;
+        }>;
+        pagination: { page: number; limit: number; total: number; totalPages: number };
+      }>(res);
+    },
+
     // Agent Commission Payouts
     async getAgentPayouts(status?: string) {
       const adminHeaders = await getAdminAuthHeader();
@@ -2948,6 +3004,76 @@ export const apiClient = {
         success: boolean;
         message: string;
         request: any;
+      }>(res);
+    },
+
+    async searchTransferUsers(q: string) {
+      const res = await fetch(`${API_BASE}/agent/transfer/search-users?q=${encodeURIComponent(q)}`, {
+        headers: { ...getAgentAuthHeader() }
+      });
+      return handleResponse<{
+        success: boolean;
+        users: Array<{ id: string; fullName: string; phone: string; telegramUsername: string | null }>;
+      }>(res);
+    },
+
+    async transferFunds(payload: { recipientId: string; amount: number }) {
+      const res = await fetch(`${API_BASE}/agent/transfer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAgentAuthHeader() },
+        body: JSON.stringify(payload)
+      });
+      return handleResponse<{
+        success: boolean;
+        message: string;
+        agentWalletBalance: number;
+        referenceCode: string;
+      }>(res);
+    },
+
+    async getTransferHistory(params: {
+      period?: string;
+      from?: string;
+      to?: string;
+      search?: string;
+      page?: number;
+      limit?: number;
+    } = {}) {
+      const qs = new URLSearchParams();
+      if (params.period) qs.append('period', params.period);
+      if (params.from) qs.append('from', params.from);
+      if (params.to) qs.append('to', params.to);
+      if (params.search && params.search.trim()) qs.append('search', params.search.trim());
+      if (params.page) qs.append('page', String(params.page));
+      if (params.limit) qs.append('limit', String(params.limit));
+      const suffix = qs.toString() ? `?${qs.toString()}` : '';
+      const res = await fetch(`${API_BASE}/agent/transfer/history${suffix}`, {
+        headers: { ...getAgentAuthHeader() }
+      });
+      return handleResponse<{
+        success: boolean;
+        period: string;
+        periodLabel: string;
+        summary: {
+          todayTotal: number;
+          weekTotal: number;
+          monthTotal: number;
+          periodTotal: number;
+          transferCount: number;
+          uniqueRecipients: number;
+        };
+        transfers: Array<{
+          id: string;
+          amount: number;
+          creditedWallet: string;
+          status: string;
+          createdAt: string;
+          recipientId: string;
+          recipientName: string;
+          recipientUsername: string | null;
+          recipientPhone: string;
+        }>;
+        pagination: { page: number; limit: number; total: number; totalPages: number };
       }>(res);
     },
 

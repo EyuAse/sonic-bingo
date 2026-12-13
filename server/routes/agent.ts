@@ -4,6 +4,15 @@ import { query, withTransaction } from '../db.ts';
 import { requireAgent, AuthenticatedRequest, generateToken } from '../middleware/auth.ts';
 import { io } from '../io.ts';
 import { coinService } from '../services/coinService.ts';
+import { buildPlayerSearchCondition, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
+import { telegramBotService } from '../services/telegramBotService.ts';
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 const router = Router();
 
@@ -3631,6 +3640,354 @@ const handlePasswordUpdate = async (req: AuthenticatedRequest, res: Response) =>
 
 router.post('/update-pin', requireAgent, handlePasswordUpdate);
 router.post('/change-password', requireAgent, handlePasswordUpdate);
+
+/**
+ * GET /api/agent/transfer/search-users?q=...
+ * Search registered players by name, Telegram @username, or Ethiopian phone (+251 / 09 / 07)
+ * for Agent Share Wallet / Transfer Fund.
+ */
+router.get('/transfer/search-users', requireAgent, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const agentUserId = req.user!.id;
+    const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (rawQ.replace(/^@+/, '').length < 2) {
+      return res.json({ success: true, users: [] });
+    }
+
+    const params: any[] = [agentUserId];
+    const searchSql = buildPlayerSearchCondition(rawQ, params, 'u', false);
+
+    const result = await query(
+      `SELECT u.id, u.full_name, u.phone, u.telegram_username
+       FROM users u
+       WHERE u.id <> $1
+         AND u.role = 'player'
+         AND (u.is_bot IS NULL OR u.is_bot = false)
+         AND COALESCE(u.full_name, '') NOT LIKE 'Synthetic%'
+         AND ${searchSql}
+       ORDER BY u.created_at DESC
+       LIMIT 10`,
+      params
+    );
+
+    return res.json({
+      success: true,
+      users: result.rows.map(r => ({
+        id: r.id,
+        fullName: r.full_name || 'Player',
+        phone: r.phone || '—',
+        telegramUsername: r.telegram_username || null
+      }))
+    });
+  } catch (error: any) {
+    console.error('❌ [Agent Transfer Search Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to search players' });
+  }
+});
+
+/**
+ * POST /api/agent/transfer
+ * Transfer funds (10 - 1,000 ETB) atomically from agent's wallet_balance to a player's non-withdrawable Bonus Wallet.
+ */
+router.post('/transfer', requireAgent, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const agentUserId = req.user!.id;
+    const { recipientId, amount } = req.body || {};
+
+    if (!recipientId || typeof recipientId !== 'string') {
+      return res.status(400).json({ success: false, error: 'Please select a valid recipient player.' });
+    }
+    if (recipientId === agentUserId) {
+      return res.status(400).json({ success: false, error: 'You cannot transfer funds to yourself.' });
+    }
+
+    const numAmount = Number(amount);
+    if (!Number.isFinite(numAmount) || numAmount < 10 || numAmount > 1000) {
+      return res.status(400).json({ success: false, error: 'Transfer amount must be between 10 and 1,000 ETB.' });
+    }
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS fund_transfers (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        sender_id UUID NOT NULL REFERENCES users(id),
+        recipient_id UUID NOT NULL REFERENCES users(id),
+        recipient_username VARCHAR(100),
+        amount NUMERIC(12, 2) NOT NULL,
+        credited_wallet VARCHAR(32) NOT NULL DEFAULT 'bonus_balance',
+        status VARCHAR(20) NOT NULL DEFAULT 'completed',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      )
+    `);
+
+    const result = await withTransaction(async (client) => {
+      // 1. Lock agent profile row
+      const agentRes = await client.query(
+        `SELECT id, agent_code, wallet_balance, status FROM agent_profiles WHERE user_id = $1 FOR UPDATE`,
+        [agentUserId]
+      );
+      if (agentRes.rows.length === 0) {
+        throw new Error('Agent profile not found');
+      }
+      if (agentRes.rows[0].status !== 'active') {
+        throw new Error('Your agent account is not active');
+      }
+
+      const agentBal = parseFloat(agentRes.rows[0].wallet_balance || '0');
+      if (agentBal < numAmount) {
+        throw new Error(`Insufficient agent wallet balance (${agentBal.toFixed(2)} ETB). Need ${numAmount.toFixed(2)} ETB.`);
+      }
+
+      // 2. Verify recipient player exists
+      const recUserRes = await client.query(
+        `SELECT id, full_name, telegram_username, telegram_id FROM users WHERE id = $1 AND role = 'player' AND (is_bot IS NULL OR is_bot = false)`,
+        [recipientId]
+      );
+      if (recUserRes.rows.length === 0) {
+        throw new Error('Recipient player account not found');
+      }
+      const recipient = recUserRes.rows[0];
+
+      // 3. Lock recipient wallet
+      const recWalletRes = await client.query(
+        `SELECT balance, bonus FROM wallets WHERE user_id = $1 FOR UPDATE`,
+        [recipientId]
+      );
+      if (recWalletRes.rows.length === 0) {
+        await client.query(`INSERT INTO wallets (user_id, balance, bonus) VALUES ($1, 0.00, 0.00)`, [recipientId]);
+      }
+
+      // 4. Deduct from agent wallet_balance
+      const updatedAgentRes = await client.query(
+        `UPDATE agent_profiles SET wallet_balance = wallet_balance - $1, updated_at = NOW() WHERE user_id = $2 RETURNING wallet_balance`,
+        [numAmount, agentUserId]
+      );
+      const newAgentBal = parseFloat(updatedAgentRes.rows[0].wallet_balance);
+
+      // 5. Credit recipient bonus wallet (play-only)
+      const updatedRecRes = await client.query(
+        `UPDATE wallets SET bonus = bonus + $1, updated_at = NOW() WHERE user_id = $2 RETURNING balance, bonus`,
+        [numAmount, recipientId]
+      );
+      const recNewBonus = parseFloat(updatedRecRes.rows[0].bonus);
+      const recNewBalance = parseFloat(updatedRecRes.rows[0].balance);
+
+      const refCode = `AGTRF-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+      const cleanRecipientUsername = recipient.telegram_username ? String(recipient.telegram_username).replace(/^@+/, '') : null;
+
+      await client.query(
+        `INSERT INTO fund_transfers (sender_id, recipient_id, recipient_username, amount, credited_wallet, status)
+         VALUES ($1, $2, $3, $4, 'bonus_balance', 'completed')`,
+        [agentUserId, recipientId, cleanRecipientUsername, numAmount]
+      );
+
+      await client.query(
+        `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, payment_method, description)
+         VALUES ($1, 'bonus', $2, $3, $4, 'completed', 'Agent Transfer', $5)`,
+        [
+          recipientId,
+          numAmount,
+          recNewBonus,
+          refCode,
+          `Received ${numAmount.toFixed(2)} ETB bonus transfer from Agent ${agentRes.rows[0].agent_code || ''}`
+        ]
+      );
+
+      return {
+        newAgentBal,
+        recNewBonus,
+        recNewBalance,
+        recipientName: recipient.full_name || 'Player',
+        recipientUsername: cleanRecipientUsername,
+        recipientTelegramId: recipient.telegram_id ? String(recipient.telegram_id) : null,
+        agentCode: agentRes.rows[0].agent_code ? String(agentRes.rows[0].agent_code) : 'Agent',
+        refCode
+      };
+    });
+
+    io.emit('user_balance_updated', {
+      userId: recipientId,
+      type: 'agent_bonus_transfer',
+      amount: numAmount,
+      bonus: result.recNewBonus,
+      balance: result.recNewBalance
+    });
+
+    // Non-blocking Telegram notification after DB commit (HTML-escaped, never fails transfer)
+    if (result.recipientTelegramId) {
+      const safeName = escapeHtml(result.recipientName);
+      const safeAgentCode = escapeHtml(result.agentCode);
+      const safeRef = escapeHtml(result.refCode);
+      const notifyText =
+        `🎁 <b>የወኪል የቦነስ ዝውውር ደርሶዎታል! / Agent Fund Transfer Received!</b>\n\n` +
+        `ሰላም <b>${safeName}</b>፣\n` +
+        `💵 መጠን / Amount: <b>+${numAmount.toFixed(2)} ETB</b>\n` +
+        `👤 ከወኪል / From Agent: <b>${safeAgentCode}</b>\n` +
+        `👛 የገባበት ቦታ / Wallet: <b>Bonus Wallet (Play-Only)</b>\n` +
+        `🧾 መለያ / Reference: <code>${safeRef}</code>\n` +
+        `💰 አዲስ የቦነስ ቀሪ ሂሳብ / New Bonus Balance: <b>${result.recNewBonus.toFixed(2)} ETB</b>\n\n` +
+        `መልካም ጨዋታ! / Good luck & enjoy playing!`;
+
+      void telegramBotService
+        .sendMessage(result.recipientTelegramId, notifyText, { disablePreview: true })
+        .catch((notifyErr: any) => {
+          console.warn('⚠️ [Agent Transfer Bot Notify Failed]:', notifyErr?.message || notifyErr);
+        });
+    }
+
+    return res.json({
+      success: true,
+      message: `✅ Transferred ${numAmount.toFixed(2)} ETB to ${result.recipientName}'s Bonus Wallet!`,
+      agentWalletBalance: result.newAgentBal,
+      referenceCode: result.refCode
+    });
+  } catch (error: any) {
+    console.error('❌ [Agent Transfer Error]:', error);
+    return res.status(400).json({ success: false, error: error.message || 'Transfer failed' });
+  }
+});
+
+/**
+ * GET /api/agent/transfer/history
+ * Read-only history of funds transferred by the authenticated agent (EAT UTC+3).
+ * Strictly scoped to req.user!.id and INNER JOIN agent_profiles to exclude P2P player transfers.
+ */
+router.get('/transfer/history', requireAgent, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const agentUserId = req.user!.id;
+    const rawPeriod = typeof req.query.period === 'string' ? req.query.period.trim().toLowerCase() : 'today';
+    const ALLOWED_PERIODS = ['today', 'yesterday', 'week', '7d', 'month', '30d', 'all', 'custom'];
+    const period = ALLOWED_PERIODS.includes(rawPeriod) ? rawPeriod : 'today';
+
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const from = typeof req.query.from === 'string' && datePattern.test(req.query.from.trim()) ? req.query.from.trim() : undefined;
+    const to = typeof req.query.to === 'string' && datePattern.test(req.query.to.trim()) ? req.query.to.trim() : undefined;
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '25'), 10) || 25));
+    const offset = (page - 1) * limit;
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS fund_transfers (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        sender_id UUID NOT NULL REFERENCES users(id),
+        recipient_id UUID NOT NULL REFERENCES users(id),
+        recipient_username VARCHAR(100),
+        amount NUMERIC(12, 2) NOT NULL,
+        credited_wallet VARCHAR(32) NOT NULL DEFAULT 'bonus_balance',
+        status VARCHAR(20) NOT NULL DEFAULT 'completed',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      )
+    `);
+
+    const bounds = resolveEatPeriodBounds(period, from, to);
+    const todayBounds = resolveEatPeriodBounds('today');
+    const weekBounds = resolveEatPeriodBounds('week');
+    const monthBounds = resolveEatPeriodBounds('month');
+
+    const params: any[] = [agentUserId, bounds.startIso, bounds.endIso];
+    let whereSql = `ft.sender_id = $1 AND ft.created_at >= $2 AND ft.created_at <= $3`;
+
+    if (search.length > 0) {
+      const searchCond = buildPlayerSearchCondition(search, params, 'rec_u', false);
+      whereSql += ` AND (${searchCond})`;
+    }
+
+    const [rowsRes, countRes, periodSumRes, quickStatsRes] = await Promise.all([
+      query(
+        `SELECT
+           ft.id,
+           ft.amount,
+           ft.credited_wallet,
+           ft.status,
+           ft.created_at,
+           ft.recipient_id,
+           COALESCE(rec_u.full_name, 'Player') AS recipient_name,
+           COALESCE(NULLIF(ft.recipient_username, ''), rec_u.telegram_username) AS recipient_username,
+           rec_u.phone AS recipient_phone
+         FROM fund_transfers ft
+         INNER JOIN agent_profiles ap ON ap.user_id = ft.sender_id
+         LEFT JOIN users rec_u ON rec_u.id = ft.recipient_id
+         WHERE ${whereSql}
+         ORDER BY ft.created_at DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+      query(
+        `SELECT COUNT(*)::int AS total
+         FROM fund_transfers ft
+         INNER JOIN agent_profiles ap ON ap.user_id = ft.sender_id
+         LEFT JOIN users rec_u ON rec_u.id = ft.recipient_id
+         WHERE ${whereSql}`,
+        params
+      ),
+      query(
+        `SELECT
+           COALESCE(SUM(ft.amount), 0) AS period_total,
+           COUNT(*)::int AS transfer_count,
+           COUNT(DISTINCT ft.recipient_id)::int AS unique_recipients
+         FROM fund_transfers ft
+         INNER JOIN agent_profiles ap ON ap.user_id = ft.sender_id
+         LEFT JOIN users rec_u ON rec_u.id = ft.recipient_id
+         WHERE ${whereSql}`,
+        params
+      ),
+      query(
+        `SELECT
+           COALESCE(SUM(CASE WHEN ft.created_at >= $2 AND ft.created_at <= $3 THEN ft.amount ELSE 0 END), 0) AS today_total,
+           COALESCE(SUM(CASE WHEN ft.created_at >= $4 AND ft.created_at <= $5 THEN ft.amount ELSE 0 END), 0) AS week_total,
+           COALESCE(SUM(CASE WHEN ft.created_at >= $6 AND ft.created_at <= $7 THEN ft.amount ELSE 0 END), 0) AS month_total
+         FROM fund_transfers ft
+         INNER JOIN agent_profiles ap ON ap.user_id = ft.sender_id
+         WHERE ft.sender_id = $1`,
+        [
+          agentUserId,
+          todayBounds.startIso, todayBounds.endIso,
+          weekBounds.startIso, weekBounds.endIso,
+          monthBounds.startIso, monthBounds.endIso
+        ]
+      )
+    ]);
+
+    const total = countRes.rows[0]?.total || 0;
+    const periodRow = periodSumRes.rows[0] || {};
+    const quickRow = quickStatsRes.rows[0] || {};
+
+    return res.json({
+      success: true,
+      period,
+      periodLabel: bounds.label,
+      summary: {
+        todayTotal: parseFloat(quickRow.today_total || '0'),
+        weekTotal: parseFloat(quickRow.week_total || '0'),
+        monthTotal: parseFloat(quickRow.month_total || '0'),
+        periodTotal: parseFloat(periodRow.period_total || '0'),
+        transferCount: periodRow.transfer_count || 0,
+        uniqueRecipients: periodRow.unique_recipients || 0
+      },
+      transfers: rowsRes.rows.map((r: any) => ({
+        id: r.id,
+        amount: parseFloat(r.amount || '0'),
+        creditedWallet: r.credited_wallet || 'bonus_balance',
+        status: r.status || 'completed',
+        createdAt: r.created_at,
+        recipientId: r.recipient_id,
+        recipientName: r.recipient_name || 'Player',
+        recipientUsername: r.recipient_username || null,
+        recipientPhone: r.recipient_phone || ''
+      })),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit))
+      }
+    });
+  } catch (error: any) {
+    console.error('❌ [Agent Transfer History Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to load transfer history' });
+  }
+});
 
 export default router;
 

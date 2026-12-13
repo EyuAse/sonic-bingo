@@ -20,6 +20,7 @@ import { AgentsDesk } from '../components/admin/AgentsDesk.tsx';
 import { AffiliateManagerDesk } from '../components/admin/AffiliateManagerDesk.tsx';
 import { AgentRechargesDesk } from '../components/admin/AgentRechargesDesk.tsx';
 import { AgentPayoutsDesk } from '../components/admin/AgentPayoutsDesk.tsx';
+import { AdminAgentFundsDesk } from '../components/admin/AdminAgentFundsDesk.tsx';
 import { JackpotDesk } from '../components/admin/JackpotDesk.tsx';
 import { BonusRewardsDesk } from '../components/admin/BonusRewardsDesk.tsx';
 import { OfficialAccountsDesk } from '../components/admin/OfficialAccountsDesk.tsx';
@@ -57,6 +58,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   'affiliates-reports': '📊 Affiliate Reports',
   'agent-recharges': '⚡ Recharges',
   'agent-payouts': '💸 Payouts',
+  'agent-funds': '📤 Agents Funds',
   'official-accounts': '🏛️ Official Accounts',
   jackpots: '🎰 Jackpots',
   coins: '🎁 Bonus & Rewards',
@@ -84,6 +86,7 @@ export const AdminPage: React.FC = () => {
     activeTab === 'coins' ||
     activeTab === 'agent-recharges' ||
     activeTab === 'agent-payouts' ||
+    activeTab === 'agent-funds' ||
     activeTab === 'jackpots' ||
     activeTab === 'cartelas' ||
     activeTab === 'bingo-dashboard' ||
@@ -373,6 +376,9 @@ export const AdminPage: React.FC = () => {
 
           {/* TAB 9b: AGENT COMMISSION PAYOUTS */}
           {activeTab === 'agent-payouts' && <AgentPayoutsDesk />}
+
+          {/* TAB 9b-2: AGENTS FUNDS (AGENT -> PLAYER TRANSFERS) */}
+          {activeTab === 'agent-funds' && <AdminAgentFundsDesk />}
 
           {/* TAB 9c: OFFICIAL RECEIVING ACCOUNTS */}
           {activeTab === 'official-accounts' && <OfficialAccountsDesk showToast={showToast} />}

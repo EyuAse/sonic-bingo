@@ -92,3 +92,53 @@ export function resolveEatPeriodBounds(
     label: 'All Time'
   };
 }
+
+/**
+ * Builds an ILIKE SQL condition matching player name, @username (with/without leading '@'),
+ * telegram_id, user id, and Ethiopian phone numbers in any format (09..., 07..., +251..., 251...).
+ */
+export function buildPlayerSearchCondition(
+  rawSearch: string,
+  params: any[],
+  alias = 'u',
+  includeId = true
+): string {
+  const trimmed = rawSearch.trim();
+  const cleanSearch = trimmed.replace(/^@+/, '');
+  params.push(`%${cleanSearch}%`);
+  const rawIdx = params.length;
+
+  const clauses = [
+    `${alias}.full_name ILIKE $${rawIdx}`,
+    `${alias}.phone ILIKE $${rawIdx}`,
+    `${alias}.telegram_username ILIKE $${rawIdx}`,
+    `CAST(${alias}.telegram_id AS TEXT) ILIKE $${rawIdx}`
+  ];
+  if (includeId) {
+    clauses.push(`CAST(${alias}.id AS TEXT) ILIKE $${rawIdx}`);
+  }
+
+  const digits = trimmed.replace(/[^\d]/g, '');
+  let coreDigits = '';
+  if (/^251[79]\d{4,}$/.test(digits)) {
+    coreDigits = digits.slice(3);
+  } else if (/^0[79]\d{4,}$/.test(digits)) {
+    coreDigits = digits.slice(1);
+  } else if (/^[79]\d{4,}$/.test(digits)) {
+    coreDigits = digits;
+  }
+
+  if (coreDigits) {
+    params.push(`%0${coreDigits}%`, `%+251${coreDigits}%`, `%251${coreDigits}%`);
+    const p1 = params.length - 2;
+    const p2 = params.length - 1;
+    const p3 = params.length;
+    clauses.push(
+      `${alias}.phone ILIKE $${p1}`,
+      `${alias}.phone ILIKE $${p2}`,
+      `${alias}.phone ILIKE $${p3}`
+    );
+  }
+
+  return `(${clauses.join(' OR ')})`;
+}

@@ -2390,8 +2390,8 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
     }
 
     const numAmount = Number(amount);
-    if (!Number.isFinite(numAmount) || numAmount < 10 || numAmount > 5000) {
-      return res.status(400).json({ success: false, error: 'Transfer amount must be between 10 and 5,000 ETB.' });
+    if (!Number.isFinite(numAmount) || numAmount < 10 || numAmount > 1000) {
+      return res.status(400).json({ success: false, error: 'Transfer amount must be between 10 and 1,000 ETB.' });
     }
 
     await query(`

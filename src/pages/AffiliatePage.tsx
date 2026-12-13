@@ -78,8 +78,8 @@ export const AffiliatePage: React.FC = () => {
       return;
     }
     const amt = Number(transferAmount);
-    if (!Number.isFinite(amt) || amt < 10 || amt > 5000) {
-      showToast(lang === 'am' ? '⚠️ የማስተላለፊያ መጠን ከ 10 እስከ 5,000 ብር መሆን አለበት' : '⚠️ Transfer amount must be between 10 and 5,000 ETB');
+    if (!Number.isFinite(amt) || amt < 10 || amt > 1000) {
+      showToast(lang === 'am' ? '⚠️ የማስተላለፊያ መጠን ከ 10 እስከ 1,000 ብር መሆን አለበት' : '⚠️ Transfer amount must be between 10 and 1,000 ETB');
       return;
     }
     if (amt > balance) {
@@ -636,11 +636,11 @@ export const AffiliatePage: React.FC = () => {
                 <input
                   type="number"
                   min="10"
-                  max="5000"
+                  max="1000"
                   step="1"
                   value={transferAmount}
                   onChange={(e) => setTransferAmount(e.target.value)}
-                  placeholder="10 - 5000"
+                  placeholder="10 - 1000"
                   style={{
                     width: '100%',
                     padding: '10px 12px',

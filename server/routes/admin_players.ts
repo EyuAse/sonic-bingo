@@ -3,7 +3,7 @@ import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest, markUserSuspended, markUserActive } from '../middleware/auth.ts';
 import { TelegramBotService } from '../services/telegramBotService.ts';
 import { io } from '../io.ts';
-import { realPlayerSql } from '../utils/adminFilters.ts';
+import { realPlayerSql, buildPlayerSearchCondition } from '../utils/adminFilters.ts';
 
 export const adminPlayersRouter = Router();
 
@@ -101,17 +101,9 @@ adminPlayersRouter.get('/', requireAdmin, async (req: AuthenticatedRequest, res:
     ];
     const params: any[] = [];
 
-    // Search condition
+    // Search condition (supports names, @usernames, telegram_id, id, and +251 / 09 / 07 phone formats)
     if (search) {
-      params.push(`%${search}%`);
-      const idx = params.length;
-      conditions.push(`(
-        u.full_name ILIKE $${idx} OR 
-        u.phone ILIKE $${idx} OR 
-        u.telegram_username ILIKE $${idx} OR 
-        CAST(u.telegram_id AS TEXT) ILIKE $${idx} OR
-        CAST(u.id AS TEXT) ILIKE $${idx}
-      )`);
+      conditions.push(buildPlayerSearchCondition(search, params, 'u', true));
     }
 
     // Status filter

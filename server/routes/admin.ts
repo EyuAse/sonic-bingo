@@ -10,6 +10,7 @@ import { coinService } from '../services/coinService.ts';
 import { adminPlayersRouter } from './admin_players.ts';
 import { adminRewardsRouter } from './admin_rewards.ts';
 import { adminCashflowRouter } from './admin_cashflow.ts';
+import { buildPlayerSearchCondition, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
 import { adminKenoRouter } from './admin_keno.ts';
 import { adminBingoRouter } from './admin_bingo.ts';
 import { adminAffiliatesRouter } from './admin_affiliates.ts';
@@ -92,8 +93,10 @@ router.get('/users', requireAdmin, async (req, res) => {
 
     const hasFilter = Boolean(search || segmentCondition);
 
-    const filterCountQuery = search
-      ? `
+    const searchParams: any[] = [];
+    const searchCondSql = search ? `AND ${buildPlayerSearchCondition(search, searchParams, 'u', false)}` : '';
+
+    const filterCountQuery = `
         SELECT COUNT(*) as filtered_count
         FROM users u
         LEFT JOIN wallets w ON u.id = w.user_id
@@ -101,25 +104,10 @@ router.get('/users', requireAdmin, async (req, res) => {
           AND (u.is_bot IS NULL OR u.is_bot = false)
           AND u.full_name NOT LIKE 'Synthetic%'
           ${segmentCondition}
-          AND (
-            u.full_name ILIKE $1 
-            OR u.phone ILIKE $1 
-            OR u.telegram_username ILIKE $1 
-            OR CAST(u.telegram_id AS TEXT) ILIKE $1
-          )
-      `
-      : `
-        SELECT COUNT(*) as filtered_count
-        FROM users u
-        LEFT JOIN wallets w ON u.id = w.user_id
-        WHERE u.role = 'player' 
-          AND (u.is_bot IS NULL OR u.is_bot = false)
-          AND u.full_name NOT LIKE 'Synthetic%'
-          ${segmentCondition}
+          ${searchCondSql}
       `;
 
-    const usersQuery = search
-      ? `
+    const usersQuery = `
         SELECT 
           u.id,
           u.full_name as name,
@@ -140,48 +128,17 @@ router.get('/users', requireAdmin, async (req, res) => {
           AND (u.is_bot IS NULL OR u.is_bot = false)
           AND u.full_name NOT LIKE 'Synthetic%'
           ${segmentCondition}
-          AND (
-            u.full_name ILIKE $1 
-            OR u.phone ILIKE $1 
-            OR u.telegram_username ILIKE $1 
-            OR CAST(u.telegram_id AS TEXT) ILIKE $1
-          )
+          ${searchCondSql}
         ORDER BY ${orderClause}
-        LIMIT $2 OFFSET $3
-      `
-      : `
-        SELECT 
-          u.id,
-          u.full_name as name,
-          u.phone as phone,
-          u.telegram_username,
-          u.telegram_id,
-          COALESCE(w.balance, 0.00) as balance,
-          COALESCE(w.bonus, 0.00) as bonus,
-          u.status,
-          u.role,
-          u.created_at as "createdAt",
-          COALESCE((SELECT SUM(amount) FROM deposit_requests WHERE user_id = u.id AND status = 'approved'), 0) as "totalDeposited",
-          COALESCE((SELECT SUM(amount) FROM withdrawal_requests WHERE user_id = u.id AND status = 'approved'), 0) as "totalWithdrawn",
-          COALESCE((SELECT COUNT(*) FROM referrals WHERE referrer_id = u.id), 0) as "referralCount"
-        FROM users u
-        LEFT JOIN wallets w ON u.id = w.user_id
-        WHERE u.role = 'player' 
-          AND (u.is_bot IS NULL OR u.is_bot = false)
-          AND u.full_name NOT LIKE 'Synthetic%'
-          ${segmentCondition}
-        ORDER BY ${orderClause}
-        LIMIT $1 OFFSET $2
+        LIMIT $${searchParams.length + 1} OFFSET $${searchParams.length + 2}
       `;
 
     const [countRes, filterCountRes, usersRes] = await Promise.all([
       query(countQuery),
       hasFilter
-        ? (search ? query(filterCountQuery, [`%${search}%`]) : query(filterCountQuery))
+        ? (search ? query(filterCountQuery, searchParams) : query(filterCountQuery))
         : Promise.resolve({ rows: [] } as any),
-      search
-        ? query(usersQuery, [`%${search}%`, limit, offset])
-        : query(usersQuery, [limit, offset])
+      query(usersQuery, [...searchParams, limit, offset])
     ]);
 
     const statsRow = countRes.rows[0] || {};
@@ -2646,6 +2603,181 @@ router.post('/agents/:id/adjust-float', requireAdmin, async (req: AuthenticatedR
   } catch (error: any) {
     console.error('❌ [Admin Agent Adjust Float Error]:', error);
     return res.status(error?.statusCode || 500).json({ success: false, error: error?.message || 'Failed to adjust agent float' });
+  }
+});
+
+/**
+ * GET /api/admin/agents/funds
+ * Read-only ledger of all Agent -> Player bonus fund transfers (EAT UTC+3).
+ * Uses INNER JOIN agent_profiles to strictly exclude player-to-player transfers.
+ */
+router.get('/agents/funds', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  try {
+    const rawPeriod = typeof req.query.period === 'string' ? req.query.period.trim().toLowerCase() : 'today';
+    const ALLOWED_PERIODS = ['today', 'yesterday', 'week', '7d', 'month', '30d', 'all', 'custom'];
+    const period = ALLOWED_PERIODS.includes(rawPeriod) ? rawPeriod : 'today';
+
+    const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+    const from = typeof req.query.from === 'string' && datePattern.test(req.query.from.trim()) ? req.query.from.trim() : undefined;
+    const to = typeof req.query.to === 'string' && datePattern.test(req.query.to.trim()) ? req.query.to.trim() : undefined;
+    const agentId = typeof req.query.agentId === 'string' ? req.query.agentId.trim() : 'all';
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(1, parseInt(String(req.query.limit || '25'), 10) || 25));
+    const offset = (page - 1) * limit;
+
+    await query(`
+      CREATE TABLE IF NOT EXISTS fund_transfers (
+        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        sender_id UUID NOT NULL REFERENCES users(id),
+        recipient_id UUID NOT NULL REFERENCES users(id),
+        recipient_username VARCHAR(100),
+        amount NUMERIC(12, 2) NOT NULL,
+        credited_wallet VARCHAR(32) NOT NULL DEFAULT 'bonus_balance',
+        status VARCHAR(20) NOT NULL DEFAULT 'completed',
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      )
+    `);
+
+    const bounds = resolveEatPeriodBounds(period, from, to);
+    const todayBounds = resolveEatPeriodBounds('today');
+    const weekBounds = resolveEatPeriodBounds('week');
+    const monthBounds = resolveEatPeriodBounds('month');
+
+    const params: any[] = [bounds.startIso, bounds.endIso];
+    let whereSql = `ft.created_at >= $1 AND ft.created_at <= $2`;
+
+    if (agentId && agentId !== 'all') {
+      params.push(agentId);
+      const aIdx = params.length;
+      whereSql += ` AND (ap.id::text = $${aIdx} OR ft.sender_id::text = $${aIdx})`;
+    }
+
+    if (search.length > 0) {
+      const recCond = buildPlayerSearchCondition(search, params, 'rec_u', false);
+      const agentCond = buildPlayerSearchCondition(search, params, 'agent_u', false);
+      params.push(`%${search.replace(/^@+/, '')}%`);
+      const codeIdx = params.length;
+      whereSql += ` AND (${recCond} OR ${agentCond} OR ap.agent_code ILIKE $${codeIdx})`;
+    }
+
+    const [rowsRes, countRes, sumRes, quickRes, agentsRes] = await Promise.all([
+      query(
+        `SELECT
+           ft.id,
+           ft.amount,
+           ft.credited_wallet,
+           ft.status,
+           ft.created_at,
+           ap.id AS agent_profile_id,
+           ap.agent_code,
+           COALESCE(agent_u.full_name, 'Agent') AS agent_name,
+           agent_u.phone AS agent_phone,
+           ft.recipient_id,
+           COALESCE(rec_u.full_name, 'Player') AS recipient_name,
+           COALESCE(NULLIF(ft.recipient_username, ''), rec_u.telegram_username) AS recipient_username,
+           rec_u.phone AS recipient_phone
+         FROM fund_transfers ft
+         INNER JOIN agent_profiles ap ON ap.user_id = ft.sender_id
+         LEFT JOIN users agent_u ON agent_u.id = ft.sender_id
+         LEFT JOIN users rec_u ON rec_u.id = ft.recipient_id
+         WHERE ${whereSql}
+         ORDER BY ft.created_at DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      ),
+      query(
+        `SELECT COUNT(*)::int AS total
+         FROM fund_transfers ft
+         INNER JOIN agent_profiles ap ON ap.user_id = ft.sender_id
+         LEFT JOIN users agent_u ON agent_u.id = ft.sender_id
+         LEFT JOIN users rec_u ON rec_u.id = ft.recipient_id
+         WHERE ${whereSql}`,
+        params
+      ),
+      query(
+        `SELECT
+           COALESCE(SUM(ft.amount), 0) AS total_amount,
+           COUNT(*)::int AS transfer_count,
+           COUNT(DISTINCT ft.sender_id)::int AS active_agents_count,
+           COUNT(DISTINCT ft.recipient_id)::int AS unique_recipients_count
+         FROM fund_transfers ft
+         INNER JOIN agent_profiles ap ON ap.user_id = ft.sender_id
+         LEFT JOIN users agent_u ON agent_u.id = ft.sender_id
+         LEFT JOIN users rec_u ON rec_u.id = ft.recipient_id
+         WHERE ${whereSql}`,
+        params
+      ),
+      query(
+        `SELECT
+           COALESCE(SUM(CASE WHEN ft.created_at >= $1 AND ft.created_at <= $2 THEN ft.amount ELSE 0 END), 0) AS today_total,
+           COALESCE(SUM(CASE WHEN ft.created_at >= $3 AND ft.created_at <= $4 THEN ft.amount ELSE 0 END), 0) AS week_total,
+           COALESCE(SUM(CASE WHEN ft.created_at >= $5 AND ft.created_at <= $6 THEN ft.amount ELSE 0 END), 0) AS month_total
+         FROM fund_transfers ft
+         INNER JOIN agent_profiles ap ON ap.user_id = ft.sender_id`,
+        [
+          todayBounds.startIso, todayBounds.endIso,
+          weekBounds.startIso, weekBounds.endIso,
+          monthBounds.startIso, monthBounds.endIso
+        ]
+      ),
+      query(
+        `SELECT ap.id, ap.user_id, ap.agent_code, COALESCE(u.full_name, 'Agent') AS full_name
+         FROM agent_profiles ap
+         LEFT JOIN users u ON u.id = ap.user_id
+         ORDER BY COALESCE(u.full_name, ap.agent_code) ASC`
+      )
+    ]);
+
+    const total = countRes.rows[0]?.total || 0;
+    const sumRow = sumRes.rows[0] || {};
+    const quickRow = quickRes.rows[0] || {};
+
+    return res.json({
+      success: true,
+      period,
+      periodLabel: bounds.label,
+      summary: {
+        totalAmount: parseFloat(sumRow.total_amount || '0'),
+        transferCount: sumRow.transfer_count || 0,
+        activeAgentsCount: sumRow.active_agents_count || 0,
+        uniqueRecipientsCount: sumRow.unique_recipients_count || 0,
+        todayTotal: parseFloat(quickRow.today_total || '0'),
+        weekTotal: parseFloat(quickRow.week_total || '0'),
+        monthTotal: parseFloat(quickRow.month_total || '0')
+      },
+      agents: agentsRes.rows.map((a: any) => ({
+        id: a.id,
+        userId: a.user_id,
+        agentCode: a.agent_code || 'AG',
+        fullName: a.full_name || 'Agent'
+      })),
+      transfers: rowsRes.rows.map((r: any) => ({
+        id: r.id,
+        amount: parseFloat(r.amount || '0'),
+        creditedWallet: r.credited_wallet || 'bonus_balance',
+        status: r.status || 'completed',
+        createdAt: r.created_at,
+        agentProfileId: r.agent_profile_id,
+        agentCode: r.agent_code || 'AG',
+        agentName: r.agent_name || 'Agent',
+        agentPhone: r.agent_phone || '',
+        recipientId: r.recipient_id,
+        recipientName: r.recipient_name || 'Player',
+        recipientUsername: r.recipient_username || null,
+        recipientPhone: r.recipient_phone || ''
+      })),
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / limit))
+      }
+    });
+  } catch (error: any) {
+    console.error('❌ [Admin Agents Funds Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to load agents fund transfers' });
   }
 });
 

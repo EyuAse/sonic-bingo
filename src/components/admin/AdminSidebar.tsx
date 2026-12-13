@@ -23,6 +23,7 @@ export type AdminTab =
   | 'agents'
   | 'agent-recharges'
   | 'agent-payouts'
+  | 'agent-funds'
   | 'affiliates-dir'
   | 'affiliates-wallets'
   | 'affiliates-rules'
@@ -184,7 +185,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       subItems: [
         { id: 'agents', label: 'Agents Directory', statusTag: 'Portal' },
         { id: 'agent-recharges', label: 'Agent Recharges', statusTag: 'Float' },
-        { id: 'agent-payouts', label: 'Agent Payouts', statusTag: 'Cashout' }
+        { id: 'agent-payouts', label: 'Agent Payouts', statusTag: 'Cashout' },
+        { id: 'agent-funds', label: 'Agents Funds', statusTag: 'Transfers' }
       ]
     },
     {
