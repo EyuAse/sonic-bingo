@@ -19,6 +19,32 @@ export interface AutoApproveResult {
 }
 
 /**
+ * Checks whether the Telebirr SMS recipient name (e.g. "Tsinat") matches an agent's
+ * configured telebirr_name or full_name (e.g. "Tsinat Alemayehu").
+ */
+export function doesSmsRecipientMatchAgent(
+  smsRecipientName?: string | null,
+  agentTelebirrName?: string | null,
+  agentFullName?: string | null
+): boolean {
+  const normSms = String(smsRecipientName || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  if (!normSms) return true;
+  const smsTokens = normSms.split(' ').filter((t) => t.length >= 2);
+  if (smsTokens.length === 0) return true;
+
+  const candidates = [agentTelebirrName, agentFullName]
+    .map((s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' '))
+    .filter(Boolean);
+
+  for (const cand of candidates) {
+    const candTokens = cand.split(' ').filter((t) => t.length >= 2);
+    if (cand === normSms) return true;
+    if (candTokens.some((ct) => smsTokens.includes(ct))) return true;
+  }
+  return false;
+}
+
+/**
  * Executes full ACID approval for an Agent Deposit Request
  */
 export async function executeAgentDepositApproval(
@@ -99,8 +125,56 @@ export async function executeAgentDepositApproval(
 
       // 🛡️ SOURCE OF TRUTH: Always use the verified amount from the bank SMS!
       const depositAmount = verifiedAmount;
-      const agentId = depReq.agent_id;
+      let agentId = depReq.agent_id;
       const playerId = depReq.player_id;
+
+      // 🛡️ SECURITY PILLAR 8: Agent Recipient Reconciliation Guard
+      // Never deduct Agent B's float when Telebirr SMS confirms cash went to Agent A.
+      if (smsRecord.recipient_name && String(smsRecord.recipient_name).trim().length >= 2) {
+        const assignedInfoRes = await client.query(
+          `SELECT ap.id, ap.agent_code, ap.telebirr_name, u.full_name
+           FROM agent_profiles ap
+           LEFT JOIN users u ON u.id = ap.user_id
+           WHERE ap.id = $1`,
+          [agentId]
+        );
+        const assignedInfo = assignedInfoRes.rows[0];
+        const matchesAssigned = assignedInfo
+          ? doesSmsRecipientMatchAgent(smsRecord.recipient_name, assignedInfo.telebirr_name, assignedInfo.full_name)
+          : false;
+
+        if (!matchesAssigned) {
+          const activeAgentsRes = await client.query(
+            `SELECT ap.id, ap.agent_code, ap.telebirr_name, u.full_name
+             FROM agent_profiles ap
+             LEFT JOIN users u ON u.id = ap.user_id
+             WHERE ap.status = 'active'`
+          );
+          const matchingAgents = activeAgentsRes.rows.filter((a: any) =>
+            doesSmsRecipientMatchAgent(smsRecord.recipient_name, a.telebirr_name, a.full_name)
+          );
+
+          if (matchingAgents.length === 1) {
+            const actualAgent = matchingAgents[0];
+            await client.query(
+              `UPDATE agent_deposit_requests SET agent_id = $1 WHERE id = $2`,
+              [actualAgent.id, depReq.id]
+            );
+            console.log(
+              `🔄 [Agent Recipient Guard] Reassigned Req ${depReq.id} (${txRef}) from ${assignedInfo?.agent_code || agentId} -> ${actualAgent.agent_code} (SMS recipient: "${smsRecord.recipient_name}")`
+            );
+            agentId = actualAgent.id;
+          } else {
+            const reason = `SMS recipient "${smsRecord.recipient_name}" does not match assigned agent #${assignedInfo?.agent_code || agentId}. Held pending for manual review.`;
+            console.warn(`⚠️ [Agent Recipient Mismatch Held] Req ${depReq.id} (${txRef}): ${reason}`);
+            return {
+              success: false,
+              error: 'AGENT_RECIPIENT_MISMATCH',
+              message: reason
+            };
+          }
+        }
+      }
 
       // 3. Lock agent profile
       const agentProfileRes = await client.query(
