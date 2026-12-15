@@ -17,7 +17,10 @@ export const CartelaPickerModal: React.FC = () => {
     buyTicket,
     hasTicket,
     lobbyCountdown,
-    waitingForPlayers
+    waitingForPlayers,
+    autoPlay,
+    isAutoModeLocked,
+    toggleAutoPlay
   } = useBingo();
   const { switchPage } = useApp();
   const { balance, bonus } = useWallet();
@@ -90,20 +93,44 @@ export const CartelaPickerModal: React.FC = () => {
           )}
         </div>
 
-        {/* ── Subtitle / Instructions ── */}
-        <div className="afro-picker-hint-bar">
-          <span>
-            {lang === 'am'
-              ? `ከ 1 እስከ 4 ካርቴላ ቁጥሮችን በቀጥታ ይምረጡ`
-              : `Tap 1 to 4 cartela numbers directly`}
-          </span>
-          <div className="afro-active-chips">
-            {activeSelected.map((id, idx) => (
-              <span key={id} className="afro-chip-pill">
-                #{id} {idx === 0 ? '(Card 1)' : idx === 1 ? '(Card 2)' : idx === 2 ? '(Card 3)' : '(Card 4)'}
+        {/* ── Subtitle / Instructions + Auto/Manual Mode Toggle ── */}
+        <div className="afro-picker-hint-bar" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', width: '100%' }}>
+            <span>
+              {lang === 'am'
+                ? `ከ 1 እስከ 4 ካርቴላ ቁጥሮችን በቀጥታ ይምረጡ`
+                : `Tap 1 to 4 cartela numbers directly`}
+            </span>
+            <button
+              type="button"
+              className={`btn-compact-auto ${autoPlay ? 'on' : 'off'} ${isAutoModeLocked ? 'locked' : ''}`}
+              onClick={toggleAutoPlay}
+              disabled={isAutoModeLocked}
+              style={{ flexShrink: 0 }}
+              title={
+                isAutoModeLocked
+                  ? (lang === 'am' ? '🔒 ጨዋታው እየተካሄደ ስለሆነ ሞድ መቀየር አይቻልም' : '🔒 Mode is locked while game is in progress')
+                  : (autoPlay ? 'Auto Daub ON — Tap to switch to Manual' : 'Manual Mode — Tap to switch to Auto')
+              }
+            >
+              <span className="auto-lbl">
+                {isAutoModeLocked && <i className="fa-solid fa-lock auto-lock-icon"></i>}
+                Auto
               </span>
-            ))}
+              <span className={`auto-switch-pill ${autoPlay ? 'on' : 'off'} ${isAutoModeLocked ? 'locked' : ''}`}>
+                {autoPlay ? 'ON' : 'OFF'}
+              </span>
+            </button>
           </div>
+          {activeSelected.length > 0 && (
+            <div className="afro-active-chips">
+              {activeSelected.map((id, idx) => (
+                <span key={id} className="afro-chip-pill">
+                  #{id} {idx === 0 ? '(Card 1)' : idx === 1 ? '(Card 2)' : idx === 2 ? '(Card 3)' : '(Card 4)'}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* ── Scrollable Modal Body (Search bar + full 1–600 9-col grid) ── */}
