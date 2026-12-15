@@ -98,7 +98,7 @@ export const GamesPage: React.FC = () => {
               </span>
             </div>
             <img
-              src="/assets/images/lobby-spin-wheel-tile.jpg"
+              src="/assets/images/multi-hot-5-icon.jpg"
               alt="Multi Hot 5"
               style={{ width: '92px', height: '92px', borderRadius: '14px', objectFit: 'cover', flexShrink: 0 }}
             />

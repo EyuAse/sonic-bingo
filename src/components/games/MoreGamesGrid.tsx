@@ -33,7 +33,7 @@ const POPULAR_GAMES: PopularGameTile[] = [
     id: 'spin',
     title: 'Multi Hot 5',
     titleAm: 'መልቲ ሆት 5',
-    img: '/assets/images/lobby-spin-wheel-tile.jpg',
+    img: '/assets/images/multi-hot-5-icon.jpg',
     arrowBg: '#9333ea'
   },
   {

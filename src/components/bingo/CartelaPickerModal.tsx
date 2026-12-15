@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useBingo } from '../../context/BingoContext.tsx';
+import { useWallet } from '../../context/WalletContext.tsx';
 import { useApp } from '../../context/AppContext.tsx';
 import { useLanguage } from '../../context/LanguageContext.tsx';
 
@@ -19,6 +20,7 @@ export const CartelaPickerModal: React.FC = () => {
     waitingForPlayers
   } = useBingo();
   const { switchPage } = useApp();
+  const { balance, bonus } = useWallet();
   const { lang } = useLanguage();
 
   const [searchTerm, setSearchTerm] = useState<string>('');
@@ -38,6 +40,7 @@ export const CartelaPickerModal: React.FC = () => {
 
   if (!isCartelaPickerOpen) return null;
 
+  const totalAvailableBalance = (balance || 0) + (bonus || 0);
   const isLockedInCountdown = !waitingForPlayers;
   const boardsText = `${activeSelected.length}/4`;
   const roundDisplay = waitingForPlayers
@@ -48,13 +51,23 @@ export const CartelaPickerModal: React.FC = () => {
     <div className="cartela-picker-overlay" onClick={isLockedInCountdown ? undefined : closeCartelaPicker}>
       <div className="cartela-picker-modal-card brand-theme" onClick={e => e.stopPropagation()}>
 
-        {/* ── Top Bar (Matches Screenshot: Boards: 0/2 | 10 №1 | ✕) ── */}
+        {/* ── Top Bar (Matches Screenshot: Boards: N/4 | Balance | 10 ETB · ⏱) ── */}
         <div className="afro-picker-topbar">
           <div className="afro-boards-counter-wrap">
             <span className="afro-boards-label">
-              {lang === 'am' ? 'ካርቴላዎች' : 'Boards'}:
+              {lang === 'am' ? 'ካርቴላ' : 'Boards'}:
             </span>
             <span className="afro-boards-count">{boardsText}</span>
+          </div>
+
+          <div
+            className="afro-boards-counter-wrap"
+            style={{ background: '#ecfdf5', borderColor: '#86efac' }}
+            title={lang === 'am' ? 'ያለዎት ቀሪ ሂሳብ' : 'Available Balance'}
+          >
+            <span className="afro-boards-label" style={{ color: '#15803d' }}>
+              💰 {totalAvailableBalance.toFixed(2)}
+            </span>
           </div>
 
           <div className="afro-stake-round-badge">

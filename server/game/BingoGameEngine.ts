@@ -184,11 +184,11 @@ class BingoGameEngine {
   // Phase 2: Room 10 Anti-Churn & Loss-Streak Session Tracker (userId -> streak stats)
   private playerSessionStreaks: Map<string, { consecutiveLosses: number; recentWins: number; lastActive: number }> = new Map();
 
-  // Phase 2 & 6: Standby Bot Engine Configuration (Configurable from Admin Desk & 0-50 slider)
+  // Phase 2 & 6: Standby Bot Engine Configuration (Configurable from Admin Desk & 0-60 slider)
   private botConfig: BotEngineConfig = {
     mode: 'dynamic',
     minBots: 2,
-    maxBots: 50,
+    maxBots: 60,
     fixedCount: 20,
     staggeredJoin: true,
     livingClock: true
@@ -1305,7 +1305,7 @@ class BingoGameEngine {
     if (this.botConfig.mode === 'disabled') {
       fullRoundTarget = 0;
     } else if (this.botConfig.mode === 'fixed') {
-      fullRoundTarget = Math.max(0, Math.min(50, this.botConfig.fixedCount ?? 20));
+      fullRoundTarget = Math.max(0, Math.min(60, this.botConfig.fixedCount ?? 20));
     } else {
       if (forceRotate || room.dynamicBotTarget === null || room.dynamicBotTarget === undefined) {
         fullRoundTarget = calculateRoom10TargetBots(room.dynamicBotTarget);
@@ -1464,7 +1464,7 @@ class BingoGameEngine {
           room.targetBotsToSeed = [];
           room.opponentCards = [];
         } else if (this.botConfig.mode === 'fixed') {
-          room.dynamicBotTarget = Math.max(0, Math.min(50, this.botConfig.fixedCount));
+          room.dynamicBotTarget = Math.max(0, Math.min(60, this.botConfig.fixedCount));
           room.targetBotsToSeed = sampleStandbyBots(room.dynamicBotTarget);
         } else {
           room.dynamicBotTarget = calculateRoom10TargetBots(room.dynamicBotTarget);
