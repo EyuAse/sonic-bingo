@@ -718,6 +718,14 @@
     .overlay, .overlay .sheet { transition: none; }
   }
 
+  /* GPU-composited seamless pre-roll loop */
+  @keyframes mh5Loop {
+    0% { transform: translate3d(0, 0, 0); }
+    100% { transform: translate3d(0, -405px, 0); }
+  }
+  .strip { will-change: transform; backface-visibility: hidden; }
+  .strip.pre-loop { animation: mh5Loop 240ms linear infinite !important; }
+
   /* ---------- portrait mobile responsive stage (420 x 720) ---------- */
   body.is-portrait #stage { width: 420px; height: 720px; }
   body.is-portrait .panel { width: 420px; height: 720px; border-radius: 14px; }
@@ -1535,10 +1543,15 @@
     cherry: { name: "Cherries",   pay: 4,  weight: 185 }
   };
   var KEYS = Object.keys(SYMBOLS);
+  var SYMBOL_HTML_CACHE = {};
   function symbolHTML(key) {
-    return '<div class="cell" data-symbol="' + key + '"><div class="symbol">' +
-      '<svg viewBox="0 0 190 130" role="img" aria-label="' + SYMBOLS[key].name + '">' + ART[key]() + '</svg></div></div>';
+    if (!SYMBOL_HTML_CACHE[key]) {
+      SYMBOL_HTML_CACHE[key] = '<div class="cell" data-symbol="' + key + '"><div class="symbol">' +
+        '<svg viewBox="0 0 190 130" role="img" aria-label="' + SYMBOLS[key].name + '">' + ART[key]() + '</svg></div></div>';
+    }
+    return SYMBOL_HTML_CACHE[key];
   }
+  KEYS.forEach(symbolHTML);
   function randomSymbol() {
     var total = 0, i, r;
     for (i = 0; i < KEYS.length; i++) total += SYMBOLS[KEYS[i]].weight;
@@ -1883,18 +1896,13 @@
     $("spinBtn").setAttribute("aria-label", "Stop the reels");
     var clientSpinId = "mh5_" + Date.now() + "_" + Math.random().toString(36).slice(2, 10);
 
-    /* Start immediate visual spin at 0ms while API call runs in parallel */
+    /* Start 60fps GPU-composited seamless pre-roll at 0ms while API runs in parallel */
     reelEls.forEach(function (r, idx) {
-      var preSeq = state.grid[idx].slice();
-      for (var p = 0; p < 8; p++) preSeq.push(randomSymbol());
       var st = stripEls[idx];
       st.style.transition = "none";
-      st.style.transform = "translateY(0)";
-      st.innerHTML = preSeq.map(symbolHTML).join("");
+      st.innerHTML = st.innerHTML + st.innerHTML;
+      st.classList.add("pre-loop");
       r.classList.add("blur");
-      void st.offsetHeight;
-      st.style.transition = "transform 700ms linear";
-      st.style.transform = "translateY(" + (-8 * CELL) + "px)";
     });
     if ($("multStrip")) $("multStrip").classList.add("blur");
 
@@ -1914,8 +1922,8 @@
       var above = randomMult(finalMult), below;
       do { below = randomMult(finalMult); } while (below === above);
       var finalTrio = [above, finalMult, below];
-      var durations = reduced ? [100, 140, 180] : [440, 560, 680];
-      var extras = reduced ? [1, 1, 1] : [6, 8, 10];
+      var durations = reduced ? [90, 120, 150] : [340, 440, 540];
+      var extras = reduced ? [1, 1, 1] : [3, 4, 5];
       var timers = [];
 
       finalGrid.forEach(function (col, c) {
@@ -1923,14 +1931,15 @@
         for (k = 0; k < extras[c]; k++) seq.push(randomSymbol());
         seq = seq.concat(col, [randomSymbol()]);
         var strip = stripEls[c];
+        strip.classList.remove("pre-loop");
         strip.style.transition = "none";
-        strip.style.transform = "translateY(0)";
+        strip.style.transform = "translate3d(0, 0, 0)";
         strip.innerHTML = seq.map(symbolHTML).join("");
         reelEls[c].classList.add("blur");
         void strip.offsetHeight;
-        strip.style.transition = "transform " + durations[c] + "ms cubic-bezier(.13,.78,.22,1)";
-        strip.style.transform = "translateY(" + (-(3 + extras[c]) * CELL) + "px)";
-        timers.push(setTimeout(function () { reelEls[c].classList.remove("blur"); }, Math.max(0, durations[c] - 160)));
+        strip.style.transition = "transform " + durations[c] + "ms cubic-bezier(.12,.85,.25,1)";
+        strip.style.transform = "translate3d(0, " + (-(3 + extras[c]) * CELL) + "px, 0)";
+        timers.push(setTimeout(function () { reelEls[c].classList.remove("blur"); }, Math.max(0, durations[c] - 120)));
       });
       spinMultiplier(finalMult, finalTrio, timers);
 
@@ -1947,9 +1956,13 @@
         finishSpin(bet, finalMult, serverWinAmount, serverWinningLines);
       }
       spinSession = { settle: settle };
-      timers.push(setTimeout(settle, durations[2] + 30));
+      timers.push(setTimeout(settle, durations[2] + 25));
     }).catch(function (err) {
-      reelEls.forEach(function (r, c) { r.classList.remove("blur"); renderColumn(c); });
+      reelEls.forEach(function (r, c) {
+        stripEls[c].classList.remove("pre-loop");
+        r.classList.remove("blur");
+        renderColumn(c);
+      });
       if ($("multStrip")) $("multStrip").classList.remove("blur");
       state.spinInFlight = false;
       state.spinning = false;

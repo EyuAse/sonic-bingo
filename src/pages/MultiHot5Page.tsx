@@ -52,7 +52,6 @@ export const MultiHot5Page: React.FC = () => {
           });
           setLiveBalance(res.balance);
           postToGame({ type: 'mh5:spin_result', requestId: msg.requestId, data: res });
-          void refreshBalance().catch(() => {});
         } catch (err: any) {
           postToGame({
             type: 'mh5:spin_result',
@@ -126,7 +125,10 @@ export const MultiHot5Page: React.FC = () => {
       >
         <button
           type="button"
-          onClick={() => switchPage('games')}
+          onClick={() => {
+            void refreshBalance().catch(() => {});
+            switchPage('games');
+          }}
           style={{
             display: 'inline-flex',
             alignItems: 'center',
