@@ -139,28 +139,7 @@ export const BettingBar: React.FC = () => {
           {/* ── Responsive 2-Row Lobby Buy Bar (Controls Row + Full-Width CTA) ── */}
           <div className="compact-lobby-buy-bar">
             <div className="compact-lobby-controls-row">
-              {/* 1. Stepper for 1 to 4 cartelas */}
-              <div className="compact-lobby-stepper" title="Choose 1 to 4 cartelas">
-                <button
-                  type="button"
-                  className="btn-stepper-mini"
-                  onClick={() => setCardQuantity(cardQuantity - 1)}
-                  disabled={cardQuantity <= 1 || hasTicket}
-                >
-                  −
-                </button>
-                <span className="compact-stepper-num">{cardQuantity}</span>
-                <button
-                  type="button"
-                  className="btn-stepper-mini"
-                  onClick={() => setCardQuantity(cardQuantity + 1)}
-                  disabled={cardQuantity >= 4 || hasTicket}
-                >
-                  +
-                </button>
-              </div>
-
-              {/* 2. Pick cards button */}
+              {/* 1. Direct Pick Cards button (1 to 4 cartelas, no +/- stepper needed) */}
               <button
                 type="button"
                 className="btn-compact-pick-cards"

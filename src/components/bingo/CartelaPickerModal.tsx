@@ -21,10 +21,11 @@ export const CartelaPickerModal: React.FC = () => {
     toggleCartelaSelection,
     occupiedCartelaIds,
     cardShuffleSeed,
-    cardQuantity,
     betAmount,
     buyTicket,
-    hasTicket
+    hasTicket,
+    lobbyCountdown,
+    waitingForPlayers
   } = useBingo();
   const { showToast } = useApp();
   const { lang } = useLanguage();
@@ -41,10 +42,10 @@ export const CartelaPickerModal: React.FC = () => {
 
   const activeRange = CARD_RANGES[activeRangeIdx] || CARD_RANGES[0];
 
-  // Active selected cartelas according to cardQuantity
+  // Direct click selection: 1 to 4 cartelas max
   const activeSelected = useMemo(() => {
-    return selectedCartelaIds.slice(0, cardQuantity);
-  }, [selectedCartelaIds, cardQuantity]);
+    return selectedCartelaIds.slice(0, 4);
+  }, [selectedCartelaIds]);
 
   // Preview cells for inspected cartela (defaults to first selected)
   const currentPreviewId = previewCartelaId || activeSelected[0] || 1;
@@ -62,8 +63,10 @@ export const CartelaPickerModal: React.FC = () => {
     return num >= activeRange.min && num <= activeRange.max;
   });
 
-  const boardsText = `${activeSelected.length}/${cardQuantity}`;
-  const roundDisplay = `${betAmount} ETB`;
+  const boardsText = `${activeSelected.length}/4`;
+  const roundDisplay = waitingForPlayers
+    ? `${betAmount} ETB · ⏳`
+    : `${betAmount} ETB · ⏱ ${lobbyCountdown}s`;
 
   return (
     <div className="cartela-picker-overlay" onClick={closeCartelaPicker}>
@@ -97,8 +100,8 @@ export const CartelaPickerModal: React.FC = () => {
         <div className="afro-picker-hint-bar">
           <span>
             {lang === 'am'
-              ? `የሚፈልጉትን ${cardQuantity} ካርቴላ ቁጥሮች ይምረጡ`
-              : `Tap numbers to select your ${cardQuantity} ${cardQuantity === 1 ? 'Cartela' : 'Cartelas'}`}
+              ? `ከ 1 እስከ 4 ካርቴላ ቁጥሮችን በቀጥታ ይምረጡ`
+              : `Tap 1 to 4 cartela numbers directly`}
           </span>
           <div className="afro-active-chips">
             {activeSelected.map((id, idx) => (
@@ -222,12 +225,18 @@ export const CartelaPickerModal: React.FC = () => {
           </div>
         </div>
 
-        {/* ── Footer Bar: Confirm & Buy / Play ── */}
+        {/* ── Footer Bar: Auto-Join Status / Optional Early Join ── */}
         <div className="afro-picker-footer">
           <div className="afro-footer-info">
-            <span className="footer-playing-lbl">{lang === 'am' ? 'የተመረጡ:' : 'Ready:'}</span>
+            <span className="footer-playing-lbl">
+              {activeSelected.length > 0
+                ? (lang === 'am' ? 'የተመረጡ:' : 'Picked:')
+                : (lang === 'am' ? 'እስከ 4 ይምረጡ' : 'Tap 1–4 cards')}
+            </span>
             <strong className="footer-playing-nums">
-              #{activeSelected.join(' · #')}
+              {activeSelected.length > 0
+                ? `#${activeSelected.join(' · #')} (${activeSelected.length * betAmount} ETB)`
+                : '—'}
             </strong>
           </div>
 
@@ -235,33 +244,33 @@ export const CartelaPickerModal: React.FC = () => {
             type="button"
             className="btn-afro-confirm-action"
             onClick={async () => {
-              if (activeSelected.length < cardQuantity) {
-                showToast(
-                  lang === 'am'
-                    ? `እባክዎ ${cardQuantity} ካርቴላ ይምረጡ!`
-                    : `Please select ${cardQuantity} cartela${cardQuantity > 1 ? 's' : ''} first!`
-                );
-                return;
-              }
-              closeCartelaPicker();
-              if (!hasTicket) {
+              if (waitingForPlayers && activeSelected.length > 0 && !hasTicket) {
+                closeCartelaPicker();
                 setIsSubmitting(true);
                 try {
                   await buyTicket();
                 } finally {
                   setIsSubmitting(false);
                 }
+                return;
               }
+              closeCartelaPicker();
             }}
             disabled={isSubmitting}
           >
             <i className="fa-solid fa-circle-check"></i>
             <span>
               {hasTicket
-                ? (lang === 'am' ? `ምርጫ አረጋግጥ (${boardsText})` : `Confirm Cartelas (${boardsText})`)
-                : (lang === 'am'
-                  ? `ካርቴላ ይግዙ · ${cardQuantity * betAmount} ብር (${boardsText})`
-                  : `Confirm & Buy Ticket · ${cardQuantity * betAmount} ETB (${boardsText})`)}
+                ? (lang === 'am' ? `ዝግጁ (${boardsText})` : `Ready (${boardsText})`)
+                : waitingForPlayers && activeSelected.length > 0
+                  ? (lang === 'am'
+                    ? `ግባ · ${activeSelected.length * betAmount} ብር`
+                    : `Join Room · ${activeSelected.length * betAmount} ETB`)
+                  : activeSelected.length > 0
+                    ? (lang === 'am'
+                      ? `ዝግጁ · በ ${lobbyCountdown}s ይጀምራል`
+                      : `Auto-joins in ${lobbyCountdown}s`)
+                    : (lang === 'am' ? 'ዝጋ' : 'Close')}
             </span>
           </button>
         </div>

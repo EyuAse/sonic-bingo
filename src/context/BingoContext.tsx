@@ -1718,15 +1718,16 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         updated = prev.filter(id => id !== cartelaId);
         showToast(`Deselected Cartela #${cartelaId}`);
       } else {
-        // Select up to cardQuantity
-        if (prev.length < cardQuantity) {
-          updated = [...prev, cartelaId];
-        } else {
-          // Replace oldest
-          updated = [...prev.slice(1), cartelaId];
+        // Direct click selection up to 4 cartelas max (no +/- stepper needed)
+        if (prev.length >= 4) {
+          showToast('⚠️ Maximum 4 cartelas allowed! Tap a selected number to remove it.');
+          return prev;
         }
-        showToast(`✓ Picked Cartela #${cartelaId}`);
+        updated = [...prev, cartelaId];
+        showToast(`✓ Picked Cartela #${cartelaId} (${updated.length}/4)`);
       }
+
+      setCardQuantityState(Math.max(1, updated.length));
 
       // Sync data matrices
       setCartela1Data(updated[0] ? generateCardFromId(updated[0], cardShuffleSeedRef.current) : []);
@@ -2204,6 +2205,42 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const startLobbyCountdown = () => {
     // Controlled by server
   };
+
+  // ── Phase 3: 25s Cartela-First Auto-Open, Auto-Buy (<= 2s), & Auto-Enter Game (0s) ──
+  const lastAutoOpenedLobbyRoundRef = useRef<string>('');
+  const autoBuyAttemptedLobbyRoundRef = useRef<string>('');
+
+  // 1. Auto-open Cartela Selection screen when entering 'lobby' (or right after a game ends)
+  useEffect(() => {
+    if (currentPage !== 'bingo') return;
+    if (roundPhase !== 'lobby') return;
+    if (hasTicket || hasPreBoughtNext) return;
+    const roundKey = `${betAmount}:${roundNumber}`;
+    if (lastAutoOpenedLobbyRoundRef.current === roundKey) return;
+    lastAutoOpenedLobbyRoundRef.current = roundKey;
+    setIsCartelaPickerOpen(true);
+  }, [currentPage, roundPhase, betAmount, roundNumber, hasTicket, hasPreBoughtNext]);
+
+  // 2. Auto-buy picked cartelas (1-4) at <= 2s before round starts (no Confirm & Buy tap needed)
+  useEffect(() => {
+    if (currentPage !== 'bingo') return;
+    if (roundPhase !== 'lobby' || waitingForPlayers) return;
+    if (lobbyCountdown > 2 || lobbyCountdown <= 0) return;
+    if (hasTicket || hasPreBoughtNext) return;
+    const validIds = selectedCartelaIds.filter(id => id > 0);
+    if (validIds.length === 0) return;
+    const roundKey = `${betAmount}:${roundNumber}`;
+    if (autoBuyAttemptedLobbyRoundRef.current === roundKey) return;
+    autoBuyAttemptedLobbyRoundRef.current = roundKey;
+    void buyTicket();
+  }, [currentPage, roundPhase, waitingForPlayers, lobbyCountdown, betAmount, roundNumber, hasTicket, hasPreBoughtNext, selectedCartelaIds]);
+
+  // 3. Auto-close Cartela Selection screen and enter live game when round starts ('playing')
+  useEffect(() => {
+    if (roundPhase === 'playing' && isCartelaPickerOpen) {
+      setIsCartelaPickerOpen(false);
+    }
+  }, [roundPhase, isCartelaPickerOpen]);
 
   return (
     <BingoContext.Provider

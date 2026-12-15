@@ -154,7 +154,7 @@ export const ROOM_ALIASES = ['lomi-arena', 'room-10', 'room-20', 'room-50', 'roo
 export const STAKE_ROOM_IDS = ['room-10', 'room-20', 'room-50', 'room-100'];
 export const TOTAL_CARTELAS = 600;
 export const MAX_TICKETS_PER_PLAYER = 4;
-export const LOBBY_DURATION_SECONDS = 40;
+export const LOBBY_DURATION_SECONDS = 25;
 
 class BingoGameEngine {
   private static instance: BingoGameEngine;
