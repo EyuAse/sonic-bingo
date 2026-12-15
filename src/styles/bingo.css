@@ -7214,11 +7214,18 @@
   cursor: pointer;
 }
 
-/* ── 9-Column Pill Grid ── */
-.afro-9col-scroll-area {
+.afro-search-wrap-full {
+  width: 100%;
   flex-shrink: 0;
-  max-height: 220px;
+}
+
+/* ── 9-Column Pill Grid (Full-height 1–600 scrollable) ── */
+.afro-9col-scroll-area {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: 8px 10px;
   background: #f8fafc;
 }
