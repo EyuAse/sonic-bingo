@@ -31,6 +31,7 @@ import kenoRouter from './routes/keno.ts';
 import { aviatorEngine } from './game/AviatorGameEngine.ts';
 import { setupAviatorSockets } from './sockets/aviatorSocket.ts';
 import aviatorRouter from './routes/aviator.ts';
+import multiHotRouter from './routes/multi_hot.ts';
 import { adminAviatorRouter } from './routes/admin_aviator.ts';
 import { telegramBotService } from './services/telegramBotService.ts';
 import { registerAffiliateEventObserver } from './services/affiliateEventObserver.ts';
@@ -450,6 +451,7 @@ app.use('/api/keno', kenoRouter);
 
 // Aviator REST Endpoints (Isolated /api/aviator/*)
 app.use('/api/aviator', aviatorRouter);
+app.use('/api/multi-hot', multiHotRouter);
 
 // Public Inbound Telegram Webhook aliases (accepts /api/telegram-webhook, /api/telegram/webhook, /telegram-webhook)
 app.post(['/api/telegram-webhook', '/api/telegram/webhook', '/telegram-webhook'], async (req, res) => {

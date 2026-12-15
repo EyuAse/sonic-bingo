@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useApp } from '../context/AppContext.tsx';
 import { useLanguage } from '../context/LanguageContext.tsx';
 import { apiClient } from '../services/apiClient.ts';
 import { LobbyAdvertBanner } from '../components/games/LobbyAdvertBanner.tsx';
@@ -10,6 +11,7 @@ import { MoreGamesGrid } from '../components/games/MoreGamesGrid.tsx';
 import { TreasureRewardBanner } from '../components/games/TreasureRewardBanner.tsx';
 
 export const GamesPage: React.FC = () => {
+  const { switchPage } = useApp();
   const { lang } = useLanguage();
   const [activeGameMode, setActiveGameMode] = useState<LobbyGameMode>('all');
   const [canShowAviator, setCanShowAviator] = useState<boolean>(false);
@@ -51,6 +53,56 @@ export const GamesPage: React.FC = () => {
           <FastKenoHeroCard />
         ) : activeGameMode === 'crash' && canShowAviator ? (
           <AviatorHeroCard />
+        ) : activeGameMode === 'spin' ? (
+          <button
+            type="button"
+            onClick={() => switchPage('multi-hot-5')}
+            style={{
+              width: '100%',
+              border: '1px solid rgba(255, 215, 0, 0.35)',
+              borderRadius: '18px',
+              padding: '18px',
+              background: 'linear-gradient(135deg, #043d27 0%, #0a7a4e 55%, #022b1a 100%)',
+              color: '#fff',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '14px',
+              cursor: 'pointer',
+              textAlign: 'left'
+            }}
+          >
+            <div>
+              <div style={{ fontSize: '11px', fontWeight: 800, color: '#ffd94d', letterSpacing: '0.8px' }}>
+                🔥 5 LINES FIXED · 1x–5x MULTIPLIER
+              </div>
+              <div style={{ fontSize: '22px', fontWeight: 900, marginTop: '4px' }}>
+                {lang === 'am' ? 'መልቲ ሆት 5' : 'Multi Hot 5'}
+              </div>
+              <div style={{ fontSize: '12px', opacity: 0.85, marginTop: '2px' }}>
+                {lang === 'am' ? 'እውነተኛ ETB • X2 ዕድል' : 'Real ETB Slot • 1–800 ETB • X2 Gamble'}
+              </div>
+              <span
+                style={{
+                  display: 'inline-block',
+                  marginTop: '10px',
+                  padding: '6px 14px',
+                  borderRadius: '999px',
+                  background: '#ffd94d',
+                  color: '#1b1b1b',
+                  fontWeight: 900,
+                  fontSize: '12px'
+                }}
+              >
+                {lang === 'am' ? 'አሁን ይጫወቱ ▶' : 'Play Now ▶'}
+              </span>
+            </div>
+            <img
+              src="/assets/images/lobby-spin-wheel-tile.jpg"
+              alt="Multi Hot 5"
+              style={{ width: '92px', height: '92px', borderRadius: '14px', objectFit: 'cover', flexShrink: 0 }}
+            />
+          </button>
         ) : (
           <BigBingoCard />
         )}

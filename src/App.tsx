@@ -24,6 +24,7 @@ import { HistoryPage } from './pages/HistoryPage.tsx';
 import { ProfilePage } from './pages/ProfilePage.tsx';
 import { BingoPage } from './pages/BingoPage.tsx';
 import { KenoPage } from './pages/KenoPage.tsx';
+import { MultiHot5Page } from './pages/MultiHot5Page.tsx';
 import { ErrorBoundary } from './components/common/ErrorBoundary.tsx';
 
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -128,7 +129,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     if (concurrentSessionNotice && currentPage !== 'landing' && currentPage !== 'login') {
       switchPage('landing');
-    } else if (!isAuthenticated && (currentPage === 'bingo' || currentPage === 'keno' || currentPage === 'aviator' || currentPage === 'wallet' || currentPage === 'deposit' || currentPage === 'withdraw')) {
+    } else if (!isAuthenticated && (currentPage === 'bingo' || currentPage === 'keno' || currentPage === 'aviator' || currentPage === 'multi-hot-5' || currentPage === 'wallet' || currentPage === 'deposit' || currentPage === 'withdraw')) {
       switchPage('landing');
     }
   }, [concurrentSessionNotice, isAuthenticated, currentPage, switchPage]);
@@ -257,7 +258,7 @@ export const App: React.FC = () => {
     currentPage === 'deposit' ||
     currentPage === 'withdraw';
 
-  const isDedicatedGamePage = currentPage === 'bingo' || currentPage === 'keno' || currentPage === 'aviator';
+  const isDedicatedGamePage = currentPage === 'bingo' || currentPage === 'keno' || currentPage === 'aviator' || currentPage === 'multi-hot-5';
   const isDesktop = telegramService.isDesktopPlatform();
 
   return (
@@ -280,6 +281,11 @@ export const App: React.FC = () => {
       {currentPage === 'profile' && <ProfilePage />}
       {currentPage === 'bingo' && <BingoPage />}
       {currentPage === 'keno' && <KenoPage onBackToLobby={() => switchPage('games')} />}
+      {currentPage === 'multi-hot-5' && (
+        <ErrorBoundary componentName="MultiHot5Page">
+          <MultiHot5Page />
+        </ErrorBoundary>
+      )}
       {currentPage === 'aviator' && (
         <ErrorBoundary componentName="AviatorPage">
           <React.Suspense

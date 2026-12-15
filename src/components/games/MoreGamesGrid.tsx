@@ -31,11 +31,10 @@ const POPULAR_GAMES: PopularGameTile[] = [
   },
   {
     id: 'spin',
-    title: 'Spin',
-    titleAm: 'ስፒን',
+    title: 'Multi Hot 5',
+    titleAm: 'መልቲ ሆት 5',
     img: '/assets/images/lobby-spin-wheel-tile.jpg',
-    arrowBg: '#9333ea',
-    comingSoon: true
+    arrowBg: '#9333ea'
   },
   {
     id: 'crash',
@@ -77,6 +76,10 @@ export const MoreGamesGrid: React.FC<MoreGamesGridProps> = ({ onSelectMode, canS
     }
     if (tile.id === 'keno') {
       switchPage('keno');
+      return;
+    }
+    if (tile.id === 'spin') {
+      switchPage('multi-hot-5');
       return;
     }
     if (tile.id === 'crash' && canShowAviator) {

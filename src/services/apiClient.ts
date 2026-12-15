@@ -99,7 +99,7 @@ export async function getAdminAuthHeader(): Promise<Record<string, string>> {
         token = data.token;
         localStorage.setItem('sonic_admin_token', data.token);
       }
-    } catch {}
+    } catch { }
   }
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
@@ -112,9 +112,9 @@ export function getAgentAuthHeader(): Record<string, string> {
 
 export function getWithdrawalsAdminAuthHeader(): Record<string, string> {
   if (typeof window === 'undefined') return {};
-  const token = sessionStorage.getItem('sonic_withdrawals_token') || 
-                localStorage.getItem('sonic_withdrawals_token') || 
-                localStorage.getItem('sonic_admin_token');
+  const token = sessionStorage.getItem('sonic_withdrawals_token') ||
+    localStorage.getItem('sonic_withdrawals_token') ||
+    localStorage.getItem('sonic_admin_token');
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -352,7 +352,7 @@ export const apiClient = {
         if (!res.ok) {
           try {
             return await safeParseJson(res);
-          } catch {}
+          } catch { }
           return { success: false, error: `HTTP ${res.status}` };
         }
         return await safeParseJson(res);
@@ -3766,21 +3766,21 @@ export const apiClient = {
       }>(res);
     },
 
-      async changePin(currentPin: string, newPin: string) {
-        const res = await fetch(`${API_BASE}/withdrawals-admin/change-pin`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...getWithdrawalsAdminAuthHeader()
-          },
-          body: JSON.stringify({ currentPin, newPin })
-        });
-        return handleResponse<{
-          success: boolean;
-          message: string;
-        }>(res);
-      }
-    },
+    async changePin(currentPin: string, newPin: string) {
+      const res = await fetch(`${API_BASE}/withdrawals-admin/change-pin`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...getWithdrawalsAdminAuthHeader()
+        },
+        body: JSON.stringify({ currentPin, newPin })
+      });
+      return handleResponse<{
+        success: boolean;
+        message: string;
+      }>(res);
+    }
+  },
 
   // Aviator Crash Isolated Endpoints (Cloudflare -> Render safe)
   aviator: {
@@ -3879,7 +3879,7 @@ export const apiClient = {
           payoutAccount: string;
           status: string;
           approvalStatus: string;
-        createdAt: string;
+          createdAt: string;
         };
       }>(res);
     },
@@ -3985,6 +3985,84 @@ export const apiClient = {
         body: JSON.stringify(payload)
       });
       return handleResponse<{ success: boolean; affiliate: any }>(res);
+    }
+  },
+
+  multiHot: {
+    async getState() {
+      const res = await fetch(`${API_BASE}/multi-hot/state`, {
+        headers: { ...getAuthHeader() }
+      });
+      return handleResponse<{
+        success: boolean;
+        balance: number;
+        bonus: number;
+        pendingSpin: {
+          spinId: string;
+          clientSpinId: string;
+          stake: number;
+          multiplier: number;
+          winAmount: number;
+          grid: string[][];
+          winningLines: any[];
+          gambleSteps: number;
+          createdAt: string;
+        } | null;
+        recentSpins: any[];
+      }>(res);
+    },
+
+    async spin(payload: { stake: number; clientSpinId: string }) {
+      const res = await fetch(`${API_BASE}/multi-hot/spin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify(payload)
+      });
+      return handleResponse<{
+        success: boolean;
+        duplicate: boolean;
+        spinId: string;
+        clientSpinId: string;
+        stake: number;
+        multiplier: 1 | 2 | 3 | 4 | 5;
+        winAmount: number;
+        grid: string[][];
+        winningLines: any[];
+        status: string;
+        balance: number;
+      }>(res);
+    },
+
+    async collect(payload: { spinId?: string } = {}) {
+      const res = await fetch(`${API_BASE}/multi-hot/collect`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify(payload)
+      });
+      return handleResponse<{
+        success: boolean;
+        alreadyCollected: boolean;
+        spinId?: string;
+        collectedAmount: number;
+        balance: number;
+      }>(res);
+    },
+
+    async gamble(payload: { spinId: string; color: 'red' | 'black' }) {
+      const res = await fetch(`${API_BASE}/multi-hot/gamble`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...getAuthHeader() },
+        body: JSON.stringify(payload)
+      });
+      return handleResponse<{
+        success: boolean;
+        spinId: string;
+        card: { rank: string; suit: string; color: 'red' | 'black'; won: boolean };
+        won: boolean;
+        winAmount: number;
+        gambleSteps: number;
+        status: string;
+      }>(res);
     }
   }
 };
