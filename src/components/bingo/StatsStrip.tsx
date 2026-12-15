@@ -138,6 +138,12 @@ export const StatsStrip: React.FC = () => {
             {canSwitchStake && <span className="stake-down-chevron">⌵</span>}
           </span>
         </div>
+
+        {/* 6. Called Balls Count */}
+        <div className="status-strip-box called-strip-box">
+          <span className="status-strip-lbl">{lang === 'am' ? 'የተጠሩ' : 'CALLED'}</span>
+          <span className="status-strip-val text-dark-val">{calledNumbers.length}</span>
+        </div>
       </div>
     </>
   );

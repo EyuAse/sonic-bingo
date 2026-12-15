@@ -35,12 +35,8 @@ export const BingoPage: React.FC = () => {
     switchPage('games');
   };
 
-  // Active card count: in lobby before ticket bought, use cardQuantity; once bought/playing, use totalPlayableCards
-  const activeCardCount = (hasTicket || roundPhase !== 'lobby') ? totalPlayableCards : cardQuantity;
-  // Dynamic layout rule: 3 or 4 cards hide the 1-75 flashboard so users focus 100% on their 2x2 cards!
-  // 1 or 2 cards show the 1-75 flashboard on the left side!
-  const is3or4Cards = activeCardCount >= 3;
-
+  // Always keep the 2-column split layout (1-75 flashboard on LEFT, stacked cartelas on RIGHT)
+  // for 1, 2, 3, or 4 cartelas; 3rd & 4th cartelas scroll vertically on the right side.
   return (
     <div className={`fresh-bingo-page ${isDesktop ? 'is-desktop-view' : ''}`}>
       {/* Confetti Celebration for Wins */}
@@ -72,35 +68,21 @@ export const BingoPage: React.FC = () => {
         {/* 2. Top Banner: Current Call / Lobby Status Banner with Sound & Auto Toggles (Matching Image!) */}
         <CurrentCallBanner />
 
-        {/* 3. Main Arena: Dynamic Layout Based on Card Count */}
-        {is3or4Cards ? (
-          /* 3-4 Cartelas: Full-Width 2x2 Grid (NO 1-75 flashboard, 100% focus on Cartelas!) */
-          <div className="bingo-fullwidth-cartelas-area">
+        {/* 3. Main Arena: Always 2-Column Split Layout (1-75 Flashboard on LEFT, Cartelas on RIGHT) */}
+        <div className="bingo-split-layout-grid">
+          <div className="bingo-left-flashboard-col">
+            <MasterBoard75 />
+          </div>
+          <div className="bingo-right-cartelas-col">
             {hasTicket || roundPhase === 'lobby' ? (
               <ErrorBoundary componentName="BingoGrid" fallback={null}>
-                <BingoGrid isFullWidth={true} />
+                <BingoGrid isFullWidth={false} />
               </ErrorBoundary>
             ) : (
               <SpectatorCard />
             )}
           </div>
-        ) : (
-          /* 1-2 Cartelas: 2-Column Split Layout (1-75 Flashboard on LEFT, Cartelas on RIGHT) */
-          <div className="bingo-split-layout-grid">
-            <div className="bingo-left-flashboard-col">
-              <MasterBoard75 />
-            </div>
-            <div className="bingo-right-cartelas-col">
-              {hasTicket || roundPhase === 'lobby' ? (
-                <ErrorBoundary componentName="BingoGrid" fallback={null}>
-                  <BingoGrid isFullWidth={false} />
-                </ErrorBoundary>
-              ) : (
-                <SpectatorCard />
-              )}
-            </div>
-          </div>
-        )}
+        </div>
 
         {/* 4. Bottom Controls (Lobby Betting Bar or In-Game Action Bar) */}
         {roundPhase === 'lobby' ? (

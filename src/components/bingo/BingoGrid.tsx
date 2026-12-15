@@ -245,34 +245,15 @@ export const BingoGrid: React.FC<{ isFullWidth?: boolean }> = ({ isFullWidth = f
     toGo: calculateCardToGo(c.data)
   }));
 
-  // 3 or 4 Cartelas: 2x2 Grid taking 100% full width (Matching Image!)
-  if (isFullWidth || effectiveCount >= 3) {
-    return (
-      <div className="bingo-cartelas-2x2-grid">
-        {cardsWithToGo.map(card => (
-          <NewCard5x5
-            key={card.cardIndex}
-            cells={card.data}
-            cardIndex={card.cardIndex}
-            cartelaId={card.id}
-            label={card.label}
-            isWinningCard={roundPhase !== 'lobby' && winResult !== null && winResult.winningCartelaNumber === card.id}
-            winningLine={Array.isArray(winResult?.winningLine) ? winResult.winningLine : []}
-            autoPlay={autoPlay}
-            onDaub={handleManualDaub}
-            isSingleCard={false}
-            isPreview={roundPhase === 'lobby' && !hasTicket}
-            onOpenPicker={openCartelaPicker}
-            toGo={card.toGo}
-          />
-        ))}
-      </div>
-    );
-  }
+  // 1, 2, 3, or 4 Cartelas: Vertical stack alongside Left Flashboard 1-75 (3-4 cards scroll vertically)
+  const stackClass = effectiveCount === 1
+    ? 'single-cartela'
+    : effectiveCount >= 3
+      ? 'dual-cartela multi-cartela-scroll'
+      : 'dual-cartela';
 
-  // 1 or 2 Cartelas: Compact vertical stack alongside Left Flashboard 1-75
   return (
-    <div className={`compact-cartelas-stack ${effectiveCount === 1 ? 'single-cartela' : 'dual-cartela'}`}>
+    <div className={`compact-cartelas-stack ${stackClass}`}>
       {cardsWithToGo.map(card => (
         <NewCard5x5
           key={card.cardIndex}
