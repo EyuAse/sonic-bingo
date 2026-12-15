@@ -1719,19 +1719,20 @@
     for (k = 0; k < (reduced ? 1 : 4); k++) seq.push(randomMult(seq[seq.length - 1]));
     seq = seq.concat(multTrio);
     var strip = $("multStrip"), centre = 1;
+    strip.classList.remove("blur");
     strip.style.transition = "none";
     strip.style.transform = "translate3d(0, " + (-(seq.length - 3) * CELL) + "px, 0)";
     strip.innerHTML = seq.map(function (n, j) { return multCellHTML(n, j === centre); }).join("");
-    strip.classList.add("blur");
-    void strip.offsetHeight;
-    /* cascades top-to-bottom and locks early before Column 1 */
-    var dur = reduced ? 90 : 260;
-    strip.style.transition = "transform " + dur + "ms cubic-bezier(.22,1.04,.36,1)";
-    strip.style.transform = "translate3d(0, 0, 0)";
+    var dur = reduced ? 90 : 240;
+    requestAnimationFrame(function () {
+      requestAnimationFrame(function () {
+        strip.style.transition = "transform " + dur + "ms cubic-bezier(.22,1.04,.36,1)";
+        strip.style.transform = "translate3d(0, 0, 0)";
+      });
+    });
     timers.push(setTimeout(function () {
-      strip.classList.remove("blur");
       state.multiplier = finalMult;
-    }, Math.max(0, dur - 90)));
+    }, dur));
   }
   setMultiplier(5, [3, 5, 1]); renderStake(); renderMoney();
 
@@ -1896,15 +1897,14 @@
     $("spinBtn").setAttribute("aria-label", "Stop the reels");
     var clientSpinId = "mh5_" + Date.now() + "_" + Math.random().toString(36).slice(2, 10);
 
-    /* Start 60fps GPU-composited seamless pre-roll at 0ms while API runs in parallel */
+    /* Start crisp 60fps GPU-composited top-to-bottom pre-roll at 0ms while API runs in parallel */
     reelEls.forEach(function (r, idx) {
       var st = stripEls[idx];
+      r.classList.remove("blur");
       st.style.transition = "none";
       st.innerHTML = st.innerHTML + st.innerHTML;
       st.classList.add("pre-loop");
-      r.classList.add("blur");
     });
-    if ($("multStrip")) $("multStrip").classList.add("blur");
 
     callHost("mh5:spin", { stake: bet, clientSpinId: clientSpinId }).then(function (res) {
       state.spinInFlight = false;
@@ -1922,8 +1922,8 @@
       var above = randomMult(finalMult), below;
       do { below = randomMult(finalMult); } while (below === above);
       var finalTrio = [above, finalMult, below];
-      var durations = reduced ? [90, 120, 150] : [320, 440, 560];
-      var extras = reduced ? [1, 1, 1] : [3, 4, 5];
+      var durations = reduced ? [90, 140, 190] : [320, 520, 720];
+      var extras = reduced ? [1, 2, 3] : [3, 5, 7];
       var timers = [];
 
       finalGrid.forEach(function (col, c) {
@@ -1935,11 +1935,17 @@
         strip.style.transition = "none";
         strip.style.transform = "translate3d(0, " + (-(3 + extras[c]) * CELL) + "px, 0)";
         strip.innerHTML = seq.map(symbolHTML).join("");
-        reelEls[c].classList.add("blur");
-        void strip.offsetHeight;
-        strip.style.transition = "transform " + durations[c] + "ms cubic-bezier(.22,1.04,.36,1)";
-        strip.style.transform = "translate3d(0, 0, 0)";
-        timers.push(setTimeout(function () { reelEls[c].classList.remove("blur"); }, Math.max(0, durations[c] - 110)));
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            strip.style.transition = "transform " + durations[c] + "ms cubic-bezier(.22,1.04,.36,1)";
+            strip.style.transform = "translate3d(0, 0, 0)";
+          });
+        });
+        timers.push(setTimeout(function () {
+          state.grid[c] = col.slice();
+          renderColumn(c);
+          playClick();
+        }, durations[c] + 15));
       });
       spinMultiplier(finalMult, finalTrio, timers);
 
@@ -1949,14 +1955,13 @@
         settled = true;
         timers.forEach(clearTimeout);
         spinSession = null;
-        reelEls.forEach(function (r) { r.classList.remove("blur"); });
         setMultiplier(finalMult, finalTrio);
         state.grid = finalGrid;
         for (var c = 0; c < 3; c++) renderColumn(c);
         finishSpin(bet, finalMult, serverWinAmount, serverWinningLines);
       }
       spinSession = { settle: settle };
-      timers.push(setTimeout(settle, durations[2] + 25));
+      timers.push(setTimeout(settle, durations[2] + 50));
     }).catch(function (err) {
       reelEls.forEach(function (r, c) {
         stripEls[c].classList.remove("pre-loop");
