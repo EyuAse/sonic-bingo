@@ -4,7 +4,7 @@
  * for all Live APIs, WebSockets, Cashier Floats, and Telegram callbacks.
  */
 
-const CACHE_NAME = 'sonic-agent-shell-v1';
+const CACHE_NAME = 'sonic-agent-shell-v2';
 
 // Static Shell Assets for Instant Standalone Startup
 const PRECACHE_ASSETS = [

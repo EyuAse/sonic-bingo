@@ -10,10 +10,23 @@ export function registerPwaServiceWorker(): void {
     return;
   }
 
-  // 🛑 FIREWALL 2: Suppress inside Telegram Mini App
+  // 🛑 FIREWALL 2: Suppress inside Telegram Mini App & purge any stale SW caches
   // Telegram has its own client caching and webview container.
-  const isTelegramMiniApp = !!(window as any).Telegram?.WebApp?.initData;
+  const isTelegramMiniApp = !!(
+    (window as any).Telegram?.WebApp?.initData ||
+    window.location.hash.includes('tgWebAppData') ||
+    window.location.search.includes('tgWebAppData') ||
+    window.location.search.includes('tg_id')
+  );
   if (isTelegramMiniApp) {
+    navigator.serviceWorker.getRegistrations()
+      .then((regs) => Promise.all(regs.map((r) => r.unregister())))
+      .catch(() => {});
+    if ('caches' in window) {
+      caches.keys()
+        .then((keys) => Promise.all(keys.filter((k) => k.startsWith('sonic-')).map((k) => caches.delete(k))))
+        .catch(() => {});
+    }
     return;
   }
 

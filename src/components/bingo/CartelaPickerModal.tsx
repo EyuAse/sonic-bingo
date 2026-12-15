@@ -27,7 +27,7 @@ export const CartelaPickerModal: React.FC = () => {
     lobbyCountdown,
     waitingForPlayers
   } = useBingo();
-  const { showToast } = useApp();
+  const { showToast, switchPage } = useApp();
   const { lang } = useLanguage();
 
   const [activeRangeIdx, setActiveRangeIdx] = useState<number>(0);
@@ -63,13 +63,14 @@ export const CartelaPickerModal: React.FC = () => {
     return num >= activeRange.min && num <= activeRange.max;
   });
 
+  const isLockedInCountdown = !waitingForPlayers;
   const boardsText = `${activeSelected.length}/4`;
   const roundDisplay = waitingForPlayers
     ? `${betAmount} ETB · ⏳`
     : `${betAmount} ETB · ⏱ ${lobbyCountdown}s`;
 
   return (
-    <div className="cartela-picker-overlay" onClick={closeCartelaPicker}>
+    <div className="cartela-picker-overlay" onClick={isLockedInCountdown ? undefined : closeCartelaPicker}>
       <div className="cartela-picker-modal-card brand-theme" onClick={e => e.stopPropagation()}>
 
         {/* ── Top Bar (Matches Screenshot: Boards: 0/2 | 10 №1 | ✕) ── */}
@@ -86,14 +87,19 @@ export const CartelaPickerModal: React.FC = () => {
             <span className="stake-txt">{roundDisplay}</span>
           </div>
 
-          <button
-            type="button"
-            className="btn-afro-modal-close"
-            onClick={closeCartelaPicker}
-            title="Close Cartela Selector"
-          >
-            <i className="fa-solid fa-xmark"></i>
-          </button>
+          {!isLockedInCountdown && (
+            <button
+              type="button"
+              className="btn-afro-modal-close"
+              onClick={() => {
+                closeCartelaPicker();
+                switchPage('games');
+              }}
+              title="Back to Games"
+            >
+              <i className="fa-solid fa-xmark"></i>
+            </button>
+          )}
         </div>
 
         {/* ── Subtitle / Instructions ── */}
@@ -225,7 +231,7 @@ export const CartelaPickerModal: React.FC = () => {
           </div>
         </div>
 
-        {/* ── Footer Bar: Auto-Join Status / Optional Early Join ── */}
+        {/* ── Footer Bar: Locked Countdown Auto-Bet / Spectator Status ── */}
         <div className="afro-picker-footer">
           <div className="afro-footer-info">
             <span className="footer-playing-lbl">
@@ -240,39 +246,55 @@ export const CartelaPickerModal: React.FC = () => {
             </strong>
           </div>
 
-          <button
-            type="button"
-            className="btn-afro-confirm-action"
-            onClick={async () => {
-              if (waitingForPlayers && activeSelected.length > 0 && !hasTicket) {
-                closeCartelaPicker();
-                setIsSubmitting(true);
-                try {
-                  await buyTicket();
-                } finally {
-                  setIsSubmitting(false);
+          {isLockedInCountdown ? (
+            <div
+              className="btn-afro-confirm-action"
+              style={{ cursor: 'default' }}
+              aria-live="polite"
+            >
+              <i className={`fa-solid ${hasTicket || activeSelected.length > 0 ? 'fa-circle-check' : 'fa-eye'}`}></i>
+              <span>
+                {hasTicket
+                  ? (lang === 'am' ? `ዝግጁ (${boardsText}) · ${lobbyCountdown}s` : `Ready (${boardsText}) · ${lobbyCountdown}s`)
+                  : activeSelected.length > 0
+                    ? (lang === 'am'
+                      ? `በ ${lobbyCountdown}s በራስ ይገባል`
+                      : `Auto-betting in ${lobbyCountdown}s`)
+                    : (lang === 'am'
+                      ? `ጨዋታው በ ${lobbyCountdown}s ይጀምራል`
+                      : `Watch game in ${lobbyCountdown}s`)}
+              </span>
+            </div>
+          ) : (
+            <button
+              type="button"
+              className="btn-afro-confirm-action"
+              onClick={async () => {
+                if (activeSelected.length > 0 && !hasTicket) {
+                  closeCartelaPicker();
+                  setIsSubmitting(true);
+                  try {
+                    await buyTicket();
+                  } finally {
+                    setIsSubmitting(false);
+                  }
+                  return;
                 }
-                return;
-              }
-              closeCartelaPicker();
-            }}
-            disabled={isSubmitting}
-          >
-            <i className="fa-solid fa-circle-check"></i>
-            <span>
-              {hasTicket
-                ? (lang === 'am' ? `ዝግጁ (${boardsText})` : `Ready (${boardsText})`)
-                : waitingForPlayers && activeSelected.length > 0
+                closeCartelaPicker();
+                switchPage('games');
+              }}
+              disabled={isSubmitting}
+            >
+              <i className="fa-solid fa-circle-check"></i>
+              <span>
+                {activeSelected.length > 0 && !hasTicket
                   ? (lang === 'am'
                     ? `ግባ · ${activeSelected.length * betAmount} ብር`
                     : `Join Room · ${activeSelected.length * betAmount} ETB`)
-                  : activeSelected.length > 0
-                    ? (lang === 'am'
-                      ? `ዝግጁ · በ ${lobbyCountdown}s ይጀምራል`
-                      : `Auto-joins in ${lobbyCountdown}s`)
-                    : (lang === 'am' ? 'ዝጋ' : 'Close')}
-            </span>
-          </button>
+                  : (lang === 'am' ? 'ወደ ጨዋታዎች ተመለስ' : 'Back to Games')}
+              </span>
+            </button>
+          )}
         </div>
 
       </div>

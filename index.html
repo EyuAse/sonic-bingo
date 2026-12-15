@@ -45,10 +45,43 @@
   <link href="https://fonts.googleapis.com/css2?family=Urbanist:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 
   <!-- Telegram WebApp SDK -->
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
 </head>
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <div id="sonic-boot-fallback" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#08071e;color:#ffffff;font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif;padding:24px;text-align:center;">
+      <div style="width:40px;height:40px;border-radius:50%;border:3px solid rgba(255,255,255,0.18);border-top-color:#ef4444;border-right-color:#f59e0b;animation:sonicBootSpin 0.85s linear infinite;margin-bottom:16px;"></div>
+      <div style="font-size:15px;font-weight:700;letter-spacing:0.2px;margin-bottom:6px;">Loading Sonic Bingo...</div>
+      <div id="sonic-boot-slow-hint" style="display:none;margin-top:12px;">
+        <div style="font-size:12.5px;color:#94a3b8;margin-bottom:12px;">Connection is slow. Tap below to reload.</div>
+        <button type="button" onclick="window.location.reload()" style="padding:10px 20px;background:#ef4444;color:#ffffff;border:none;border-radius:10px;font-weight:700;font-size:13px;cursor:pointer;">Tap to Retry</button>
+      </div>
+    </div>
+    <style>@keyframes sonicBootSpin{to{transform:rotate(360deg)}}</style>
+  </div>
+  <script>
+    (function () {
+      var slowTimer = setTimeout(function () {
+        var hint = document.getElementById('sonic-boot-slow-hint');
+        if (hint) hint.style.display = 'block';
+      }, 8000);
+      window.addEventListener('vite:preloadError', function () {
+        try {
+          if (!sessionStorage.getItem('sonic_boot_reload')) {
+            sessionStorage.setItem('sonic_boot_reload', '1');
+            window.location.reload();
+          }
+        } catch (e) {}
+      });
+      window.addEventListener('DOMContentLoaded', function () {
+        setTimeout(function () {
+          if (!document.getElementById('sonic-boot-fallback')) {
+            clearTimeout(slowTimer);
+          }
+        }, 1000);
+      });
+    })();
+  </script>
   <script type="module" src="/src/main.tsx"></script>
 </body>
 </html>
