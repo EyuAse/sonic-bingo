@@ -224,8 +224,13 @@ class BingoGameEngine {
         console.log(`⏳ [GameEngine] Room 10 currently in '${room10.phase}' phase. New bot config will take effect immediately upon next round.`);
       }
 
-      // If living clock was enabled and lobby timer is not running, start it immediately
-      if (this.botConfig.livingClock && this.botConfig.mode !== 'disabled' && !this.intervals.has('master_lobby')) {
+      // If living clock was enabled and lobby timer is not running, start it only when in lobby/waiting
+      if (
+        (room10.phase === 'lobby' || room10.phase === 'waiting') &&
+        this.botConfig.livingClock &&
+        this.botConfig.mode !== 'disabled' &&
+        !this.intervals.has('master_lobby')
+      ) {
         console.log(`⏰ [GameEngine] Living clock active — initiating master lobby loop.`);
         this.startMasterLobbyTimer();
       }
@@ -2204,6 +2209,30 @@ class BingoGameEngine {
       }
     }
 
+    // Final guarantee when large bot pools block strict dispersion: still fill S up to finishIndex
+    // while avoiding an early win on targetCardMatrix so finalSequence never has undefined holes.
+    if (S.length < finishIndex) {
+      for (const b of shuffledBaseBalls) {
+        if (S.length >= finishIndex) break;
+        if (b !== finalBall && !sSet.has(b)) {
+          const testDrawn = [...S, b];
+          if (!checkWinningPattern(targetCardMatrix!, testDrawn).isWin) {
+            S.push(b);
+            sSet.add(b);
+          }
+        }
+      }
+    }
+    if (S.length < finishIndex) {
+      for (const b of shuffledBaseBalls) {
+        if (S.length >= finishIndex) break;
+        if (b !== finalBall && !sSet.has(b)) {
+          S.push(b);
+          sSet.add(b);
+        }
+      }
+    }
+
     // Natural 75-Ball Column Balancer:
     // Safe Set S contains all finishIndex balls (early target numbers, competing card numbers, neutral cage balls).
     // All numbers in S are mathematically guaranteed safe (no competing card wins on S ∪ {finalBall}).
@@ -2248,8 +2277,38 @@ class BingoGameEngine {
       finalSequence[i] = remainingBalls[i - targetFinishBall];
     }
 
-    // Return reversed array since Array.pop() draws from the end
-    return finalSequence.reverse();
+    // Return reversed array since Array.pop() draws from the end (guaranteed 75 unique 1..75 integers)
+    return this.sanitizeBallSequence(finalSequence).reverse();
+  }
+
+  /**
+   * Ensures a ball sequence strictly contains 75 unique integers in 1..75 with zero holes (0 or undefined).
+   */
+  private sanitizeBallSequence(seq: number[]): number[] {
+    const used = new Set<number>();
+    const missing: number[] = [];
+    const result = seq.slice(0, 75);
+
+    for (let i = 0; i < 75; i++) {
+      const val = result[i];
+      if (typeof val === 'number' && Number.isInteger(val) && val >= 1 && val <= 75 && !used.has(val)) {
+        used.add(val);
+      } else {
+        result[i] = 0;
+      }
+    }
+
+    for (let b = 1; b <= 75; b++) {
+      if (!used.has(b)) missing.push(b);
+    }
+
+    let mIdx = 0;
+    for (let i = 0; i < 75; i++) {
+      if (result[i] === 0 && mIdx < missing.length) {
+        result[i] = missing[mIdx++];
+      }
+    }
+    return result;
   }
 
   /**
@@ -2522,7 +2581,7 @@ class BingoGameEngine {
       finalSequence[slot] = remainingBalls[remIdx++];
     }
 
-    return finalSequence.reverse();
+    return this.sanitizeBallSequence(finalSequence).reverse();
   }
 
   /**
@@ -2655,7 +2714,11 @@ class BingoGameEngine {
         return;
       }
 
-      const nextNum = masterBallSequence.pop()!;
+      const nextNum = masterBallSequence.pop();
+      if (typeof nextNum !== 'number' || !Number.isInteger(nextNum) || nextNum < 1 || nextNum > 75) {
+        console.warn('⚠️ [GameEngine] Skipped invalid ball draw:', nextNum);
+        return;
+      }
       const col = getBallColumn(nextNum);
       masterDrawnCount++;
 

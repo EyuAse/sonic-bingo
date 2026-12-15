@@ -615,11 +615,13 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   // Auto-daub helper when a number is called
   const applyDrawnNumber = useCallback((num: number, col: string) => {
+    if (typeof num !== 'number' || !Number.isInteger(num) || num < 1 || num > 75) return;
+    const safeCol = col || (num <= 15 ? 'B' : num <= 30 ? 'I' : num <= 45 ? 'N' : num <= 60 ? 'G' : 'O');
     setCurrentCall(prev => {
       if (prev && prev.num !== num) {
         setPreviousCall(prev);
       }
-      return { num, col };
+      return { num, col: safeCol };
     });
     setSpherePop(true);
     setTimeout(() => setSpherePop(false), 300);
@@ -649,15 +651,18 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   // Instant State Catch-Up Protocol: Daub all drawn numbers within 100ms
   const fastForwardCatchUp = useCallback((drawnNums: number[]) => {
-    if (!drawnNums || drawnNums.length === 0) return;
-    setCalledNumbers(drawnNums);
+    const validNums = Array.isArray(drawnNums)
+      ? drawnNums.filter((n): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 75)
+      : [];
+    if (validNums.length === 0) return;
+    setCalledNumbers(validNums);
 
-    const lastNum = drawnNums[drawnNums.length - 1];
+    const lastNum = validNums[validNums.length - 1];
     const colLetter = lastNum <= 15 ? 'B' : lastNum <= 30 ? 'I' : lastNum <= 45 ? 'N' : lastNum <= 60 ? 'G' : 'O';
     setCurrentCall({ num: lastNum, col: colLetter });
 
-    if (drawnNums.length >= 2) {
-      const prevNum = drawnNums[drawnNums.length - 2];
+    if (validNums.length >= 2) {
+      const prevNum = validNums[validNums.length - 2];
       const prevColLetter = prevNum <= 15 ? 'B' : prevNum <= 30 ? 'I' : prevNum <= 45 ? 'N' : prevNum <= 60 ? 'G' : 'O';
       setPreviousCall({ num: prevNum, col: prevColLetter });
     } else {
@@ -979,7 +984,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         }
       }
 
-      if (state.currentCall) {
+      if (state.currentCall && typeof state.currentCall.num === 'number' && state.currentCall.num >= 1 && state.currentCall.num <= 75) {
         setCurrentCall(state.currentCall);
       }
 
@@ -1077,11 +1082,11 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       if (roundPhaseRef.current === 'winner') return;
 
       lastBallTimeRef.current = Date.now();
-      if (data.currentCall) {
+      if (data.currentCall && typeof data.currentCall.num === 'number' && data.currentCall.num >= 1 && data.currentCall.num <= 75) {
         applyDrawnNumberRef.current(data.currentCall.num, data.currentCall.col);
       }
-      if (data.drawnNumbers) {
-        setCalledNumbers(data.drawnNumbers);
+      if (Array.isArray(data.drawnNumbers)) {
+        setCalledNumbers(data.drawnNumbers.filter((n: any): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 75));
       }
     });
 
@@ -1479,7 +1484,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       lastBallTimeRef.current = Date.now();
     }
 
-    if (data.currentCall) {
+    if (data.currentCall && typeof data.currentCall.num === 'number' && data.currentCall.num >= 1 && data.currentCall.num <= 75) {
       setCurrentCall(data.currentCall);
     }
 
@@ -2221,11 +2226,11 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setIsCartelaPickerOpen(true);
   }, [currentPage, roundPhase, betAmount, roundNumber, hasTicket, hasPreBoughtNext]);
 
-  // 2. Auto-buy picked cartelas (1-4) at <= 2s before round starts (no Confirm & Buy tap needed)
+  // 2. Auto-buy picked cartelas (1-4) at <= 2s before round starts (also catches 0s if mobile 4G drops 2s/1s)
   useEffect(() => {
     if (currentPage !== 'bingo') return;
     if (roundPhase !== 'lobby' || waitingForPlayers) return;
-    if (lobbyCountdown > 2 || lobbyCountdown <= 0) return;
+    if (lobbyCountdown > 2 || lobbyCountdown < 0) return;
     if (hasTicket || hasPreBoughtNext) return;
     const validIds = selectedCartelaIds.filter(id => id > 0);
     if (validIds.length === 0) return;

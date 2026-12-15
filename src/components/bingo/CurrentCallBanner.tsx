@@ -36,11 +36,15 @@ export const CurrentCallBanner: React.FC = () => {
   } = useBingo();
   const { t, lang } = useLanguage();
 
-  // Last 6 previous balls (skip the active one)
-  const prevTrail = [...calledNumbers].reverse().slice(currentCall ? 1 : 0, currentCall ? 7 : 6);
+  // Last 6 previous valid balls (skip the active one)
+  const validCalledNumbers = calledNumbers.filter((n): n is number => typeof n === 'number' && n >= 1 && n <= 75);
+  const validCurrentCall = currentCall && typeof currentCall.num === 'number' && currentCall.num >= 1 && currentCall.num <= 75
+    ? currentCall
+    : null;
+  const prevTrail = [...validCalledNumbers].reverse().slice(validCurrentCall ? 1 : 0, validCurrentCall ? 7 : 6);
 
-  const mainColClass = currentCall
-    ? `col-${currentCall.col.toLowerCase()}`
+  const mainColClass = validCurrentCall
+    ? `col-${validCurrentCall.col.toLowerCase()}`
     : 'col-none';
 
   // Determine matchmaking status in lobby: countdown is strictly active when not waitingForPlayers!
@@ -71,11 +75,11 @@ export const CurrentCallBanner: React.FC = () => {
                   : `${winnerCountdown}s`}
               </span>
             </div>
-          ) : currentCall ? (
+          ) : validCurrentCall ? (
             <div className={`compact-current-ball-pill ${mainColClass}`}>
-              <span className="call-ball-col">{currentCall.col}</span>
+              <span className="call-ball-col">{validCurrentCall.col}</span>
               <span className="call-ball-hyphen">-</span>
-              <span className="call-ball-num">{currentCall.num}</span>
+              <span className="call-ball-num">{validCurrentCall.num}</span>
             </div>
           ) : roundPhase === 'lobby' ? (
             <div
