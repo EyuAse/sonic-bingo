@@ -717,6 +717,79 @@
     #gambleCard .card-inner, #winPopup { transition: none; }
     .overlay, .overlay .sheet { transition: none; }
   }
+
+  /* ---------- portrait mobile responsive stage (420 x 720) ---------- */
+  body.is-portrait #stage { width: 420px; height: 720px; }
+  body.is-portrait .panel { width: 420px; height: 720px; border-radius: 14px; }
+  body.is-portrait .side-tab { display: none; }
+  body.is-portrait .topbar { width: 420px; height: 28px; padding: 0 12px; }
+  body.is-portrait #clover,
+  body.is-portrait .vignette { left: 0; top: 28px; width: 420px; height: 692px; }
+  body.is-portrait #burger { left: 348px; top: 30px; width: 66px; height: 60px; }
+  body.is-portrait #burger .disc { right: 8px; top: 8px; width: 38px; height: 38px; }
+  body.is-portrait h1 { top: 42px; width: 420px; font-size: 29px; letter-spacing: 1.5px; }
+  body.is-portrait .label-mult { left: 10px; top: 86px; width: 82px; font-size: 10px; }
+  body.is-portrait .label-lines { right: 14px; top: 86px; font-size: 10px; }
+  body.is-portrait .label-lines .five { font-size: 12px; }
+
+  /* Scale multiplier + 3x3 reels + winLines cleanly as one crisp unit */
+  body.is-portrait .mult-wrap {
+    left: 12px; top: 108px;
+    transform: scale(0.495); transform-origin: top left;
+  }
+  body.is-portrait .reels {
+    left: 96px; top: 108px;
+    transform: scale(0.495); transform-origin: top left;
+  }
+  body.is-portrait #winLines {
+    left: 96px; top: 108px;
+    transform: scale(0.495); transform-origin: top left;
+  }
+  body.is-portrait #winGreen {
+    left: 252px; top: 208px; font-size: 56px;
+  }
+  body.is-portrait #winPopup {
+    left: 252px; top: 208px;
+    transform: translate(-50%, -50%) scale(0.55);
+  }
+  body.is-portrait #winPopup.show {
+    transform: translate(-50%, -50%) scale(0.62);
+  }
+
+  /* Thumb-friendly bottom control deck */
+  body.is-portrait #autoBtn { left: 14px; top: 348px; transform: scale(0.76); transform-origin: top left; }
+  body.is-portrait #gambleBtn { left: 124px; top: 348px; transform: scale(0.76); transform-origin: top left; }
+  body.is-portrait #collectBtn { left: 69px; top: 454px; transform: scale(0.76); transform-origin: top left; }
+
+  body.is-portrait .stake-col {
+    left: 266px; top: 326px;
+    transform: scale(0.92); transform-origin: top left;
+  }
+
+  /* Readable bottom balance / win / last win bar */
+  body.is-portrait .bottom-bar {
+    left: 10px; top: 598px; width: 400px; height: 104px;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 8px;
+  }
+  body.is-portrait .bottom-bar .seg {
+    width: auto; height: auto; padding: 8px 6px; border-radius: 10px;
+    flex-direction: column; justify-content: center; gap: 3px; text-align: center;
+  }
+  body.is-portrait .bottom-bar .seg .lbl { font-size: 10px; }
+  body.is-portrait .bottom-bar .seg .vals { align-items: center; }
+  body.is-portrait .bottom-bar .seg .amt { font-size: 16px; }
+  body.is-portrait .bottom-bar .seg .cur { font-size: 10px; }
+
+  /* Fit modals inside 420 x 720 portrait frame */
+  body.is-portrait .overlay { padding: 14px; }
+  body.is-portrait .overlay .sheet,
+  body.is-portrait .menu-modal,
+  body.is-portrait .gamble-modal,
+  body.is-portrait .auto-modal {
+    width: 100%; max-width: 392px; max-height: 676px; overflow-y: auto;
+  }
+  body.is-portrait .gamble-cols { gap: 10px; }
+  body.is-portrait .g-card-wrap { width: 124px; height: 174px; }
 </style>
 </head>
 <body>
@@ -2321,9 +2394,16 @@
   function fit() {
     var vp = $("viewport");
     var pad = parseFloat(getComputedStyle(vp).paddingBottom) || 0;
-    var s = Math.min(vp.clientWidth / 1352, (vp.clientHeight - pad) / 748);
-    $("scaler").style.width = (1304 * s) + "px";
-    $("scaler").style.height = (700 * s) + "px";
+    var availH = Math.max(300, vp.clientHeight - pad);
+    var isPortrait = vp.clientWidth < availH;
+    document.body.classList.toggle("is-portrait", isPortrait);
+    var stageW = isPortrait ? 420 : 1304;
+    var stageH = isPortrait ? 720 : 700;
+    var s = isPortrait
+      ? Math.min((vp.clientWidth - 8) / stageW, (availH - 8) / stageH)
+      : Math.min(vp.clientWidth / 1352, availH / 748);
+    $("scaler").style.width = (stageW * s) + "px";
+    $("scaler").style.height = (stageH * s) + "px";
     $("stage").style.transform = "scale(" + s + ")";
   }
   fit();
