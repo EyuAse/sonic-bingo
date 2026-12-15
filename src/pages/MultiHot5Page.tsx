@@ -33,7 +33,9 @@ export const MultiHot5Page: React.FC = () => {
           postToGame({
             type: 'mh5:state',
             balance: state.balance,
-            pendingSpin: state.pendingSpin
+            pendingSpin: state.pendingSpin,
+            recentSpins: state.recentSpins || [],
+            biggestWins: state.biggestWins || []
           });
         } catch (err: any) {
           showToast(err?.message || 'Failed to load Multi Hot 5 balance');

@@ -4,7 +4,7 @@ import { useLanguage } from '../../context/LanguageContext.tsx';
 import { telegramService } from '../../services/telegramService.ts';
 import { StakeRoomSelectorModal } from './StakeRoomSelectorModal.tsx';
 
-type AdvertGame = 'aviator' | 'bingo' | 'keno';
+type AdvertGame = 'aviator' | 'bingo' | 'keno' | 'multi-hot-5';
 
 interface AdvertSlide {
   id: AdvertGame;
@@ -31,6 +31,12 @@ const ADVERT_SLIDES: AdvertSlide[] = [
     src: '/assets/images/advert-keno.jpg',
     labelEn: 'Keno - Play Now',
     labelAm: 'ኬኖ - አሁን ይጫወቱ'
+  },
+  {
+    id: 'multi-hot-5',
+    src: '/assets/images/advert-multi-hot-5.jpg',
+    labelEn: 'Multi Hot 5 - Play Now',
+    labelAm: 'መልቲ ሆት 5 - አሁን ይጫወቱ'
   }
 ];
 

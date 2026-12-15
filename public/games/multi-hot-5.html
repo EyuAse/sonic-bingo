@@ -803,9 +803,24 @@
   body.is-portrait .pay-combo svg + svg { margin-left: -24px; margin-top: 12px; }
   body.is-portrait .pay-quad { width: 120px; }
   body.is-portrait .pay-quad svg { width: 58px; height: 42px; }
-  body.is-portrait .auto-counts { flex-wrap: wrap; gap: 10px; margin: 20px 0; }
-  body.is-portrait .auto-counts button { width: 72px; height: 60px; font-size: 18px; }
-  body.is-portrait .auto-cols { grid-template-columns: 1fr; gap: 16px; }
+  body.is-portrait #autoSheet { padding: 16px 16px 18px; height: auto; }
+  body.is-portrait #autoSheet h2 { font-size: 22px; margin-bottom: 2px; }
+  body.is-portrait #autoClose { right: 10px; top: 8px; width: 40px; height: 40px; font-size: 32px; }
+  body.is-portrait .auto-counts { flex-wrap: nowrap; gap: 8px; margin: 14px 0 16px; }
+  body.is-portrait .auto-counts button { width: 64px; height: 46px; font-size: 18px; border-radius: 8px; }
+  body.is-portrait .auto-counts .inf { font-size: 28px; padding-bottom: 2px; }
+  body.is-portrait .auto-cols { grid-template-columns: 1fr; gap: 10px; }
+  body.is-portrait .auto-cols h3 { font-size: 14px; padding-bottom: 6px; margin-bottom: 2px; }
+  body.is-portrait .auto-field { height: 42px; font-size: 13px; gap: 8px; }
+  body.is-portrait .amount-field { width: 140px; height: 32px; padding: 0 10px; }
+  body.is-portrait .amount-field input { font-size: 13px; }
+  body.is-portrait .amount-field .cur { font-size: 12px; }
+  body.is-portrait #autoStart { width: 100%; height: 48px; margin: 14px auto 0; font-size: 20px; border-radius: 10px; }
+  body.is-portrait .history-head,
+  body.is-portrait .history-row { padding: 0 10px; font-size: 12px; grid-template-columns: 1.5fr 1fr 1fr 56px; }
+  body.is-portrait .history-row .h-game b { font-size: 12px; }
+  body.is-portrait .history-row .h-game small { font-size: 10px; }
+  body.is-portrait .history-list { height: 430px; }
   body.is-portrait .gamble-diagram { gap: 12px; }
 </style>
 </head>
@@ -1539,8 +1554,24 @@
     balance: 0, win: 0, lastWin: 0, bet: 0, stakeIndex: 0, multiplier: 1,
     currentSpinId: null, spinInFlight: false,
     spinning: false, auto: false, presenting: false, heldLines: [],
+    biggestWinsFromDb: [],
     grid: [["lemon","orange","melon"], ["plum","seven","bell"], ["dollar","cherry","grapes"]]
   };
+
+  function mapServerSpinToHistory(r) {
+    var d = r.createdAt ? new Date(r.createdAt) : new Date();
+    var timeStr = d.toLocaleTimeString("en-GB", { timeZone: "Africa/Addis_Ababa", hour12: false });
+    return {
+      seq: ++historySeq,
+      spinId: r.id,
+      id: String(r.id || "").slice(0, 6) || String(historySeq),
+      bet: round2(r.stake || 0),
+      win: round2(r.winAmount || 0),
+      mult: r.multiplier || 1,
+      time: timeStr,
+      grid: Array.isArray(r.grid) && r.grid.length === 3 ? r.grid : state.grid
+    };
+  }
 
   /* ================= server postMessage bridge ================= */
   var hostReqSeq = 0;
@@ -1592,7 +1623,14 @@
           setWinButtons(true);
         }
       }
+      if (Array.isArray(msg.recentSpins)) {
+        state.history = msg.recentSpins.slice().reverse().map(mapServerSpinToHistory);
+      }
+      if (Array.isArray(msg.biggestWins)) {
+        state.biggestWinsFromDb = msg.biggestWins.map(mapServerSpinToHistory);
+      }
       renderMoney();
+      if ($("historyPane") && $("historyPane").classList.contains("active")) renderHistory();
       return;
     }
 
@@ -1845,6 +1883,21 @@
     $("spinBtn").setAttribute("aria-label", "Stop the reels");
     var clientSpinId = "mh5_" + Date.now() + "_" + Math.random().toString(36).slice(2, 10);
 
+    /* Start immediate visual spin at 0ms while API call runs in parallel */
+    reelEls.forEach(function (r, idx) {
+      var preSeq = state.grid[idx].slice();
+      for (var p = 0; p < 8; p++) preSeq.push(randomSymbol());
+      var st = stripEls[idx];
+      st.style.transition = "none";
+      st.style.transform = "translateY(0)";
+      st.innerHTML = preSeq.map(symbolHTML).join("");
+      r.classList.add("blur");
+      void st.offsetHeight;
+      st.style.transition = "transform 700ms linear";
+      st.style.transform = "translateY(" + (-8 * CELL) + "px)";
+    });
+    if ($("multStrip")) $("multStrip").classList.add("blur");
+
     callHost("mh5:spin", { stake: bet, clientSpinId: clientSpinId }).then(function (res) {
       state.spinInFlight = false;
       state.currentSpinId = res.spinId;
@@ -1861,12 +1914,12 @@
       var above = randomMult(finalMult), below;
       do { below = randomMult(finalMult); } while (below === above);
       var finalTrio = [above, finalMult, below];
-      var durations = reduced ? [120, 160, 200] : [950, 1220, 1490];
-      var extras = reduced ? [1, 1, 1] : [11, 15, 19];
+      var durations = reduced ? [100, 140, 180] : [440, 560, 680];
+      var extras = reduced ? [1, 1, 1] : [6, 8, 10];
       var timers = [];
 
       finalGrid.forEach(function (col, c) {
-        var seq = state.grid[c].slice(), k;
+        var seq = [randomSymbol(), randomSymbol(), randomSymbol()], k;
         for (k = 0; k < extras[c]; k++) seq.push(randomSymbol());
         seq = seq.concat(col, [randomSymbol()]);
         var strip = stripEls[c];
@@ -1877,7 +1930,7 @@
         void strip.offsetHeight;
         strip.style.transition = "transform " + durations[c] + "ms cubic-bezier(.13,.78,.22,1)";
         strip.style.transform = "translateY(" + (-(3 + extras[c]) * CELL) + "px)";
-        timers.push(setTimeout(function () { reelEls[c].classList.remove("blur"); }, Math.max(0, durations[c] - 260)));
+        timers.push(setTimeout(function () { reelEls[c].classList.remove("blur"); }, Math.max(0, durations[c] - 160)));
       });
       spinMultiplier(finalMult, finalTrio, timers);
 
@@ -1894,8 +1947,10 @@
         finishSpin(bet, finalMult, serverWinAmount, serverWinningLines);
       }
       spinSession = { settle: settle };
-      timers.push(setTimeout(settle, durations[2] + 40));
+      timers.push(setTimeout(settle, durations[2] + 30));
     }).catch(function (err) {
+      reelEls.forEach(function (r, c) { r.classList.remove("blur"); renderColumn(c); });
+      if ($("multStrip")) $("multStrip").classList.remove("blur");
       state.spinInFlight = false;
       state.spinning = false;
       document.body.classList.remove("spinning");
@@ -2289,13 +2344,24 @@
   state.history = [];
   var historyMode = "bet", historySeq = 0;
   function renderHistory() {
-    var rows = state.history.slice();
-    if (historyMode === "big") rows = rows.filter(function (r) { return r.win > 0; })
-      .sort(function (a, b) { return b.win - a.win; });
-    else rows.reverse();
+    var rows;
+    if (historyMode === "big") {
+      var seen = {};
+      var combined = [];
+      (state.biggestWinsFromDb || []).concat(state.history || []).forEach(function (r) {
+        if (!r || !(r.win > 0)) return;
+        var key = r.spinId || ("seq_" + r.seq);
+        if (seen[key]) return;
+        seen[key] = true;
+        combined.push(r);
+      });
+      rows = combined.sort(function (a, b) { return b.win - a.win; });
+    } else {
+      rows = state.history.slice().reverse();
+    }
     if (!rows.length) {
       $("historyList").innerHTML = '<div class="history-empty">' +
-        (historyMode === "big" ? "No wins yet this session" : "No spins yet this session") + '</div>';
+        (historyMode === "big" ? "No wins yet" : "No spins yet") + '</div>';
       return;
     }
     $("historyList").innerHTML = rows.map(function (r) {
@@ -2322,7 +2388,9 @@
     var btn = e.target.closest ? e.target.closest(".replay-btn") : null;
     if (!btn || state.spinning) return;
     var entry = null;
-    state.history.forEach(function (r) { if (r.seq === +btn.getAttribute("data-seq")) entry = r; });
+    state.history.concat(state.biggestWinsFromDb || []).forEach(function (r) {
+      if (r.seq === +btn.getAttribute("data-seq")) entry = r;
+    });
     if (!entry) return;
     closeMenu(); clearWinPresentation();
     state.grid = entry.grid.map(function (c) { return c.slice(); });
@@ -2374,10 +2442,12 @@
 
   /* called at the end of every spin: history, sounds, autoplay plan */
   function afterSpin(bet, mult) {
-    var d = new Date(), p = function (n) { return (n < 10 ? "0" : "") + n; };
+    var d = new Date();
+    var timeStr = d.toLocaleTimeString("en-GB", { timeZone: "Africa/Addis_Ababa", hour12: false });
     state.history.push({
-      seq: ++historySeq, id: spinIdNum, bet: bet, win: state.win, mult: mult,
-      time: p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()),
+      seq: ++historySeq, spinId: state.currentSpinId || undefined, id: String(state.currentSpinId || spinIdNum).slice(0, 6),
+      bet: bet, win: state.win, mult: mult,
+      time: timeStr,
       grid: state.grid.map(function (c) { return c.slice(); })
     });
     if (!state.auto || !autoPlan) return;

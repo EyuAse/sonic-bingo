@@ -4009,6 +4009,7 @@ export const apiClient = {
           createdAt: string;
         } | null;
         recentSpins: any[];
+        biggestWins: any[];
       }>(res);
     },
 

@@ -51,7 +51,7 @@ router.get('/state', requireAuth, async (req: AuthenticatedRequest, res: Respons
     await ensureMultiHotTable();
     const userId = req.user!.id;
 
-    const [walletRes, pendingRes, recentRes] = await Promise.all([
+    const [walletRes, pendingRes, recentRes, biggestRes] = await Promise.all([
       query(`SELECT balance, bonus FROM wallets WHERE user_id = $1 LIMIT 1`, [userId]),
       query(
         `SELECT id, client_spin_id, stake, multiplier, win_amount, grid_json, winning_lines_json, gamble_steps, created_at
@@ -62,17 +62,36 @@ router.get('/state', requireAuth, async (req: AuthenticatedRequest, res: Respons
         [userId]
       ),
       query(
-        `SELECT id, stake, multiplier, win_amount, gamble_steps, status, created_at
+        `SELECT id, stake, multiplier, win_amount, grid_json, winning_lines_json, gamble_steps, status, created_at
          FROM multi_hot_spins
          WHERE user_id = $1
          ORDER BY created_at DESC
-         LIMIT 12`,
+         LIMIT 25`,
+        [userId]
+      ),
+      query(
+        `SELECT id, stake, multiplier, win_amount, grid_json, winning_lines_json, gamble_steps, status, created_at
+         FROM multi_hot_spins
+         WHERE user_id = $1 AND win_amount > 0
+         ORDER BY win_amount DESC, created_at DESC
+         LIMIT 15`,
         [userId]
       )
     ]);
 
     const w = walletRes.rows[0] || { balance: '0', bonus: '0' };
     const p = pendingRes.rows[0];
+    const mapSpinRow = (r: any) => ({
+      id: r.id,
+      stake: parseFloat(r.stake),
+      multiplier: r.multiplier,
+      winAmount: parseFloat(r.win_amount),
+      grid: r.grid_json,
+      winningLines: r.winning_lines_json,
+      gambleSteps: r.gamble_steps,
+      status: r.status,
+      createdAt: r.created_at
+    });
 
     return res.json({
       success: true,
@@ -91,15 +110,8 @@ router.get('/state', requireAuth, async (req: AuthenticatedRequest, res: Respons
             createdAt: p.created_at
           }
         : null,
-      recentSpins: recentRes.rows.map((r: any) => ({
-        id: r.id,
-        stake: parseFloat(r.stake),
-        multiplier: r.multiplier,
-        winAmount: parseFloat(r.win_amount),
-        gambleSteps: r.gamble_steps,
-        status: r.status,
-        createdAt: r.created_at
-      }))
+      recentSpins: recentRes.rows.map(mapSpinRow),
+      biggestWins: biggestRes.rows.map(mapSpinRow)
     });
   } catch (err: any) {
     console.error('❌ [MultiHot State Error]:', err);
