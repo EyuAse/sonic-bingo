@@ -4,72 +4,126 @@ import { useLanguage } from '../../context/LanguageContext.tsx';
 import { telegramService } from '../../services/telegramService.ts';
 import { StakeRoomSelectorModal } from './StakeRoomSelectorModal.tsx';
 
+type AdvertGame = 'aviator' | 'bingo' | 'keno';
+
+interface AdvertSlide {
+  id: AdvertGame;
+  src: string;
+  labelEn: string;
+  labelAm: string;
+}
+
+const ADVERT_SLIDES: AdvertSlide[] = [
+  {
+    id: 'aviator',
+    src: '/assets/images/advert-aviator.jpg',
+    labelEn: 'Aviator - Play Now',
+    labelAm: 'አቪዬተር - አሁን ይጫወቱ'
+  },
+  {
+    id: 'bingo',
+    src: '/assets/images/advert-bingo.jpg',
+    labelEn: 'Bingo - Play Now',
+    labelAm: 'ቢንጎ - አሁን ይጫወቱ'
+  },
+  {
+    id: 'keno',
+    src: '/assets/images/advert-keno.jpg',
+    labelEn: 'Keno - Play Now',
+    labelAm: 'ኬኖ - አሁን ይጫወቱ'
+  }
+];
+
+// Clone the first slide at the end so forward sliding wraps seamlessly.
+const RENDERED_SLIDES = [...ADVERT_SLIDES, ADVERT_SLIDES[0]];
+
 export const LobbyAdvertBanner: React.FC = () => {
   const { lang } = useLanguage();
   const { switchPage } = useApp();
-  // The extra Keno slide lets the track wrap without changing direction.
-  const [slidePosition, setSlidePosition] = useState(1);
-  const activeSlide = slidePosition === 1 ? 0 : 1;
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [skipTransition, setSkipTransition] = useState(false);
   const [showStakeModal, setShowStakeModal] = useState(false);
-  const [focused, setFocused] = useState(false);
+  const [paused, setPaused] = useState(false);
+
+  const activeSlide = slideIndex % ADVERT_SLIDES.length;
+  const current = ADVERT_SLIDES[activeSlide];
 
   useEffect(() => {
-    if (focused || showStakeModal) return;
-    const timer = window.setInterval(() => setSlidePosition((position) => position - 1), 3000);
+    if (paused || showStakeModal) return;
+    const timer = window.setInterval(() => {
+      setSkipTransition(false);
+      setSlideIndex((prev) => prev + 1);
+    }, 3500);
     return () => window.clearInterval(timer);
-  }, [focused, showStakeModal]);
+  }, [paused, showStakeModal]);
 
   useEffect(() => {
-    if (slidePosition !== 0) return;
-    const reset = window.setTimeout(() => setSlidePosition(2), 450);
+    if (slideIndex !== ADVERT_SLIDES.length) return;
+    const reset = window.setTimeout(() => {
+      setSkipTransition(true);
+      setSlideIndex(0);
+    }, 460);
     return () => window.clearTimeout(reset);
-  }, [slidePosition]);
+  }, [slideIndex]);
 
-  const openGame = () => {
+  const openGame = (gameId: AdvertGame = current.id) => {
     telegramService.triggerHaptic('medium');
-    if (activeSlide === 0) setShowStakeModal(true);
-    else switchPage('keno');
+    if (gameId === 'bingo') setShowStakeModal(true);
+    else switchPage(gameId);
   };
 
   return (
     <>
-      <button
-        type="button"
-        className="lobby-v2-advert-banner"
-        onClick={openGame}
-        onFocus={() => setFocused(true)}
-        onBlur={() => setFocused(false)}
-        aria-label={lang === 'am'
-          ? `${activeSlide === 0 ? 'ቢንጎ' : 'ኬኖ'} ጨዋታ - አሁን ይጫወቱ`
-          : `${activeSlide === 0 ? 'Bingo' : 'Keno'} Game - Play Now`}
+      <div
+        className="lobby-v2-advert-wrap"
+        onMouseEnter={() => setPaused(true)}
+        onMouseLeave={() => setPaused(false)}
       >
-        <span className="lobby-v2-advert-track" style={{ transform: `translateX(-${slidePosition * 100}%)`, transition: slidePosition === 2 ? 'none' : undefined }}>
-          {['keno', 'bingo', 'keno'].map((game, index) => (
-            <span className="lobby-v2-advert-slide" key={`${game}-${index}`} aria-hidden="true">
-              <span className="lobby-v2-advert-glow" />
-              <span className="lobby-v2-advert-left">
-                <span className="lobby-v2-advert-headline">
-                  <span className="advert-word-top">{lang === 'am' ? (game === 'bingo' ? 'ቢንጎ' : 'ኬኖ') : game.toUpperCase()}</span>
-                  <span className="advert-word-bottom">{lang === 'am' ? 'ጨዋታ' : 'GAME'}</span>
-                </span>
-                <span className="lobby-v2-advert-sub">{lang === 'am' ? 'ይጫወቱ • ያሸንፉ • ይደሰቱ' : 'Play • Win • Enjoy'}</span>
-                <span className="lobby-v2-advert-cta">
-                  <span>{lang === 'am' ? 'አሁን ይጫወቱ' : 'Play Now'}</span>
-                  <span>▶</span>
-                </span>
+        <button
+          type="button"
+          className="lobby-v2-advert-banner"
+          onClick={() => openGame(current.id)}
+          onFocus={() => setPaused(true)}
+          onBlur={() => setPaused(false)}
+          aria-label={lang === 'am' ? current.labelAm : current.labelEn}
+        >
+          <span
+            className="lobby-v2-advert-track"
+            style={{
+              transform: `translateX(-${slideIndex * 100}%)`,
+              transition: skipTransition ? 'none' : undefined
+            }}
+          >
+            {RENDERED_SLIDES.map((slide, index) => (
+              <span className="lobby-v2-advert-slide" key={`${slide.id}-${index}`} aria-hidden="true">
+                <img
+                  className="lobby-v2-advert-img"
+                  src={slide.src}
+                  alt={lang === 'am' ? slide.labelAm : slide.labelEn}
+                  draggable={false}
+                />
               </span>
-              {game === 'keno' ? (
-                <img className="lobby-v2-advert-art" src="/assets/images/fast-keno-hero-exact.png" alt="" />
-              ) : (
-                <span className="lobby-v2-advert-right">
-                  <span>{lang === 'am' ? 'ማስታወቂያ' : 'Advert'}</span>
-                  <span>{lang === 'am' ? 'እዚህ' : 'Here'}</span>
-                </span>
-              )}
-            </span>
+            ))}
+          </span>
+        </button>
+
+        <div className="lobby-v2-advert-dots" aria-label="Banner slides">
+          {ADVERT_SLIDES.map((slide, idx) => (
+            <button
+              key={slide.id}
+              type="button"
+              className={`lobby-v2-advert-dot ${activeSlide === idx ? 'active' : ''}`}
+              aria-label={lang === 'am' ? slide.labelAm : slide.labelEn}
+              onClick={(e) => {
+                e.stopPropagation();
+                setSkipTransition(false);
+                setSlideIndex(idx);
+              }}
+            />
           ))}
-        </span>
-      </button>
+        </div>
+      </div>
+
       <StakeRoomSelectorModal isOpen={showStakeModal} onClose={() => setShowStakeModal(false)} />
     </>
   );
