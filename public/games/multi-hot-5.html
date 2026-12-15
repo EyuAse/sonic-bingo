@@ -732,8 +732,8 @@
   body.is-portrait .label-lines { right: 14px; top: 86px; font-size: 10px; }
   body.is-portrait .label-lines .five { font-size: 12px; }
 
-  /* Scale multiplier + 3x3 reels + winLines cleanly as one crisp unit */
-  body.is-portrait .mult-wrap {
+  /* Multiplier + 3x3 reels + winLines aligned side-by-side */
+  body.is-portrait .multiplier {
     left: 12px; top: 108px;
     transform: scale(0.495); transform-origin: top left;
   }
@@ -756,40 +756,57 @@
     transform: translate(-50%, -50%) scale(0.62);
   }
 
-  /* Thumb-friendly bottom control deck */
-  body.is-portrait #autoBtn { left: 14px; top: 348px; transform: scale(0.76); transform-origin: top left; }
-  body.is-portrait #gambleBtn { left: 124px; top: 348px; transform: scale(0.76); transform-origin: top left; }
-  body.is-portrait #collectBtn { left: 69px; top: 454px; transform: scale(0.76); transform-origin: top left; }
+  /* Thumb-friendly control deck (left: hex buttons, right: stake & spin) */
+  body.is-portrait #autoBtn { left: 16px; top: 344px; transform: scale(0.76); transform-origin: top left; }
+  body.is-portrait #gambleBtn { left: 124px; top: 344px; transform: scale(0.76); transform-origin: top left; }
+  body.is-portrait #collectBtn { left: 70px; top: 454px; transform: scale(0.76); transform-origin: top left; }
 
-  body.is-portrait .stake-col {
-    left: 266px; top: 326px;
-    transform: scale(0.92); transform-origin: top left;
+  body.is-portrait .stake {
+    left: 266px; top: 320px;
+    transform: scale(0.69); transform-origin: top left;
   }
 
-  /* Readable bottom balance / win / last win bar */
-  body.is-portrait .bottom-bar {
-    left: 10px; top: 598px; width: 400px; height: 104px;
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 8px;
+  /* Bottom Balance / Win / Last Win bar */
+  body.is-portrait .bar-outer {
+    left: 10px; top: 642px; width: 400px; height: 64px;
+    clip-path: none; border-radius: 12px;
   }
-  body.is-portrait .bottom-bar .seg {
-    width: auto; height: auto; padding: 8px 6px; border-radius: 10px;
-    flex-direction: column; justify-content: center; gap: 3px; text-align: center;
+  body.is-portrait .bar {
+    clip-path: none; border-radius: 10px;
   }
-  body.is-portrait .bottom-bar .seg .lbl { font-size: 10px; }
-  body.is-portrait .bottom-bar .seg .vals { align-items: center; }
-  body.is-portrait .bottom-bar .seg .amt { font-size: 16px; }
-  body.is-portrait .bottom-bar .seg .cur { font-size: 10px; }
+  body.is-portrait .bar .seg {
+    padding: 6px 4px; gap: 4px;
+    flex-direction: column; justify-content: center; text-align: center;
+  }
+  body.is-portrait .bar .seg svg { width: 18px; height: 18px; }
+  body.is-portrait .bar .vals { display: flex; align-items: baseline; justify-content: center; gap: 4px; }
+  body.is-portrait .bar .vals .amt { font-size: 14px; }
+  body.is-portrait .bar .vals .cur { font-size: 9px; }
 
-  /* Fit modals inside 420 x 720 portrait frame */
-  body.is-portrait .overlay { padding: 14px; }
-  body.is-portrait .overlay .sheet,
-  body.is-portrait .menu-modal,
-  body.is-portrait .gamble-modal,
-  body.is-portrait .auto-modal {
-    width: 100%; max-width: 392px; max-height: 676px; overflow-y: auto;
+  /* Modals fit cleanly inside 420 x 720 portrait stage */
+  body.is-portrait #menuSheet,
+  body.is-portrait #gambleSheet,
+  body.is-portrait #autoSheet {
+    left: 12px; top: 36px; width: 396px; height: 668px;
+    max-width: 396px; max-height: 668px;
+    overflow-y: auto; border-radius: 12px;
   }
-  body.is-portrait .gamble-cols { gap: 10px; }
-  body.is-portrait .g-card-wrap { width: 124px; height: 174px; }
+  body.is-portrait .menu-top { grid-template-columns: 88px 1fr 88px; }
+  body.is-portrait .menu-top button { gap: 6px; padding: 0 10px; font-size: 12px; }
+  body.is-portrait .spin-id { font-size: 11px; gap: 4px; }
+  body.is-portrait .rules-inner { padding: 14px 16px 32px; }
+  body.is-portrait .pay-hero .sym { width: 120px; height: 84px; }
+  body.is-portrait .pay-row { grid-template-columns: repeat(2, 1fr); gap: 14px; margin-top: 18px; }
+  body.is-portrait .pay-cell .sym { height: 84px; }
+  body.is-portrait .pay-cell .sym > svg { width: 110px; height: 80px; }
+  body.is-portrait .pay-cell .sym.pay-combo > svg { width: 82px; height: 68px; }
+  body.is-portrait .pay-combo svg + svg { margin-left: -24px; margin-top: 12px; }
+  body.is-portrait .pay-quad { width: 120px; }
+  body.is-portrait .pay-quad svg { width: 58px; height: 42px; }
+  body.is-portrait .auto-counts { flex-wrap: wrap; gap: 10px; margin: 20px 0; }
+  body.is-portrait .auto-counts button { width: 72px; height: 60px; font-size: 18px; }
+  body.is-portrait .auto-cols { grid-template-columns: 1fr; gap: 16px; }
+  body.is-portrait .gamble-diagram { gap: 12px; }
 </style>
 </head>
 <body>
