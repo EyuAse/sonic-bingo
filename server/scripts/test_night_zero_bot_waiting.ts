@@ -122,17 +122,17 @@ async function runNightZeroBotTests() {
   console.log('   ✓ PASS: Real Human vs Human match successfully starts with 2 players!\n');
 
   // ---------------------------------------------------------------------------
-  // TEST SCENARIO 2: Evening Peak (08:00 PM EAT / ምሽቱ 2:00 ሰዓት) -> 25-60 BOTS
+  // TEST SCENARIO 2: Evening Peak (08:00 PM EAT / ምሽቱ 2:00 ሰዓት) -> 50-60 BOTS
   // ---------------------------------------------------------------------------
-  console.log('5️⃣ [Test 5] Daytime / Evening Peak Check at 08:00 PM (25-60 Bots)...');
+  console.log('5️⃣ [Test 5] Daytime / Evening Peak Check at 08:00 PM (50-60 Bots)...');
   const peakDate = createDateAtEATHour(20, 0);
   const peakBounds = getRoom10HourlyBounds(peakDate);
   const peakTarget = calculateRoom10TargetBots(undefined, peakDate);
 
   console.log(`   ✓ 08:00 PM EAT Bounds: [${peakBounds.min}, ${peakBounds.max}]`);
   console.log(`   ✓ 08:00 PM EAT Target: ${peakTarget} bots`);
-  if (peakBounds.min !== 25 || peakBounds.max !== 60) {
-    throw new Error(`Expected [25, 60] bots at 08:00 PM, got [${peakBounds.min}, ${peakBounds.max}]`);
+  if (peakBounds.min !== 50 || peakBounds.max !== 60) {
+    throw new Error(`Expected [50, 60] bots at 08:00 PM, got [${peakBounds.min}, ${peakBounds.max}]`);
   }
 
   // Simulate Peak in Room 10

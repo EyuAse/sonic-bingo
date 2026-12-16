@@ -363,12 +363,13 @@ export function generateDynamicBotTarget(min: number = 2, max: number = 60, prev
 /**
  * Calculates Room 10 dynamic bot target bounds strictly by Ethiopian 12-hour Clock (East Africa Time / UTC+3):
  * 1. ከ ሌሊቱ 7:00 – እስከ ንጋቱ 12:00 (01:00 AM – 05:59 AM): 0 bots (Sleep Mode)
- * 2. ከንጋቱ 12:00 – እስከ ጠዋት 2:00 (06:00 AM – 07:59 AM): 3 to 5 bots (Early Morning)
- * 3. ከጠዋቱ 2:00 – እስከ 5:00 (08:00 AM – 10:59 AM): 12 to 15 bots (Morning Traffic)
- * 4. 5:00 – እስከ 7:00 (11:00 AM – 12:59 PM): 15 to 20 bots (Midday)
- * 5. 7:00 – 9:00 (01:00 PM – 02:59 PM): 20 to 25 bots (Afternoon)
- * 6. 9:00 – 5:00 (03:00 PM – 10:59 PM): 25 to 60 bots (Peak Evening)
- * 7. ከምሽቱ 5:00 – ለሊቱ 7:00 (11:00 PM – 12:59 AM): 20 to 25 bots (Late Night Taper)
+ * 2. ከ ንጋቱ 12:00 – እስከ ጠዋቱ 2:00 (06:00 AM – 07:59 AM): 10 to 15 bots (Morning Warmup)
+ * 3. ከ ጠዋቱ 2:00 – እስከ 5:00 (08:00 AM – 10:59 AM): 15 to 20 bots (Morning Traffic)
+ * 4. ከ 5:00 – እስከ 7:00 (11:00 AM – 12:59 PM): 20 to 30 bots (Midday)
+ * 5. ከ 7:00 በኋላ – እስከ 9:00 (01:00 PM – 02:59 PM): 35 to 40 bots (Afternoon)
+ * 6. ከ 9:00 በኋላ – እስከ 11:00 (03:00 PM – 04:59 PM): 40 to 50 bots (Pre-Evening Ramp)
+ * 7. ከ 11:00 በኋላ – እስከ ምሽቱ 5:00 (05:00 PM – 10:59 PM): 50 to 60 bots (Peak Evening)
+ * 8. ከ ምሽቱ 5:00 በኋላ – እስከ ሌሊቱ 7:00 (11:00 PM – 12:59 AM): 20 to 25 bots (Late Night Taper)
  */
 export function getRoom10HourlyBounds(date: Date = new Date()): { min: number; max: number } {
   // Convert to Ethiopian / East Africa Time (UTC+3)
@@ -379,32 +380,37 @@ export function getRoom10HourlyBounds(date: Date = new Date()): { min: number; m
     return { min: 0, max: 0 };
   }
 
-  // 2. ከንጋቱ 12:00 – እስከ ጠዋት 2:00 (06:00 AM – 07:59 AM): 3 to 5 bots
+  // 2. ከ ንጋቱ 12:00 – እስከ ጠዋቱ 2:00 (06:00 AM – 07:59 AM): 10 to 15 bots
   if (eatHour >= 6 && eatHour < 8) {
-    return { min: 3, max: 5 };
+    return { min: 10, max: 15 };
   }
 
-  // 3. ከጠዋቱ 2:00 – እስከ 5:00 (08:00 AM – 10:59 AM): 12 to 15 bots
+  // 3. ከ ጠዋቱ 2:00 – እስከ 5:00 (08:00 AM – 10:59 AM): 15 to 20 bots
   if (eatHour >= 8 && eatHour < 11) {
-    return { min: 12, max: 15 };
-  }
-
-  // 4. 5:00 – እስከ 7:00 (11:00 AM – 12:59 PM): 15 to 20 bots
-  if (eatHour >= 11 && eatHour < 13) {
     return { min: 15, max: 20 };
   }
 
-  // 5. 7:00 – 9:00 (01:00 PM – 02:59 PM): 20 to 25 bots
+  // 4. ከ 5:00 – እስከ 7:00 (11:00 AM – 12:59 PM): 20 to 30 bots
+  if (eatHour >= 11 && eatHour < 13) {
+    return { min: 20, max: 30 };
+  }
+
+  // 5. ከ 7:00 በኋላ – እስከ 9:00 (01:00 PM – 02:59 PM): 35 to 40 bots
   if (eatHour >= 13 && eatHour < 15) {
-    return { min: 20, max: 25 };
+    return { min: 35, max: 40 };
   }
 
-  // 6. 9:00 – 5:00 (03:00 PM – 10:59 PM): 25 to 60 bots
-  if (eatHour >= 15 && eatHour < 23) {
-    return { min: 25, max: 60 };
+  // 6. ከ 9:00 በኋላ – እስከ 11:00 (03:00 PM – 04:59 PM): 40 to 50 bots
+  if (eatHour >= 15 && eatHour < 17) {
+    return { min: 40, max: 50 };
   }
 
-  // 7. ከምሽቱ 5:00 – ለሊቱ 7:00 (11:00 PM – 12:59 AM): 20 to 25 bots
+  // 7. ከ 11:00 በኋላ – እስከ ምሽቱ 5:00 (05:00 PM – 10:59 PM): 50 to 60 bots
+  if (eatHour >= 17 && eatHour < 23) {
+    return { min: 50, max: 60 };
+  }
+
+  // 8. ከ ምሽቱ 5:00 በኋላ – እስከ ሌሊቱ 7:00 (11:00 PM – 12:59 AM): 20 to 25 bots
   return { min: 20, max: 25 };
 }
 
