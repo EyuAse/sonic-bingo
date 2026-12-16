@@ -75,18 +75,28 @@ export const App: React.FC = () => {
       const rawHash = typeof window !== 'undefined' ? (window.location.hash || '').toLowerCase() : '';
       const routeHash = rawHash.startsWith('#tgwebappdata') ? '' : rawHash;
       const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search || '') : null;
+      const linkTypeParam = (searchParams?.get('link_type') || '').trim().toLowerCase();
+      const portalParam = (searchParams?.get('portal') || '').trim().toLowerCase();
+      const tgStartParam = ((window as any)?.Telegram?.WebApp?.initDataUnsafe?.start_param || '').trim();
       const refCandidate = (
         searchParams?.get('ref') ||
         searchParams?.get('startapp') ||
         searchParams?.get('tgWebAppStartParam') ||
+        tgStartParam ||
         ''
       ).trim();
-      const hasAffiliateRefParam = /^(aff[_-]?|AFF-)/i.test(refCandidate);
+      const hasAffiliateOrPlayerLinkParam =
+        linkTypeParam === 'affiliate' ||
+        linkTypeParam === 'referral' ||
+        linkTypeParam === 'player' ||
+        /^(aff[_-]?|AFF-|ref_)/i.test(refCandidate) ||
+        Boolean(searchParams?.get('startapp') || searchParams?.get('tgWebAppStartParam') || searchParams?.get('game'));
 
-      const isAgentRoute = typeof window !== 'undefined' && (
+      const isAgentRoute = typeof window !== 'undefined' && !hasAffiliateOrPlayerLinkParam && (
+        portalParam === 'agent' ||
         routeHash.startsWith('#/agent') ||
         window.location.pathname.toLowerCase().startsWith('/agent') ||
-        (!hasAffiliateRefParam && localStorage.getItem('sonic_active_portal') === 'agent' && !rawHash.startsWith('#tgwebappdata'))
+        (!window.location.search && localStorage.getItem('sonic_active_portal') === 'agent' && !rawHash.startsWith('#tgwebappdata'))
       );
       if (isAgentRoute) {
         switchPage('agent');

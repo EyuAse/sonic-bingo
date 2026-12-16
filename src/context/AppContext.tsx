@@ -41,15 +41,24 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const search = (window.location.search || '').toLowerCase();
       const savedPortal = localStorage.getItem('sonic_active_portal');
 
-      // Detect incoming affiliate referral links (?ref=aff_... / startapp=aff_...)
+      // Detect incoming affiliate / referral / player links (?link_type=... / ?ref=... / startapp=... / initDataUnsafe.start_param)
       const urlParams = new URLSearchParams(window.location.search || '');
+      const linkTypeParam = (urlParams.get('link_type') || '').trim().toLowerCase();
+      const portalParam = (urlParams.get('portal') || '').trim().toLowerCase();
+      const tgStartParam = ((window as any)?.Telegram?.WebApp?.initDataUnsafe?.start_param || '').trim();
       const refCandidate = (
         urlParams.get('ref') ||
         urlParams.get('startapp') ||
         urlParams.get('tgWebAppStartParam') ||
+        tgStartParam ||
         ''
       ).trim();
-      const isAffiliateReferralVisit = /^(aff[_-]?|AFF-)/i.test(refCandidate);
+      const isAffiliateOrPlayerLink =
+        linkTypeParam === 'affiliate' ||
+        linkTypeParam === 'referral' ||
+        linkTypeParam === 'player' ||
+        /^(aff[_-]?|AFF-|ref_)/i.test(refCandidate) ||
+        Boolean(urlParams.get('startapp') || urlParams.get('tgWebAppStartParam') || urlParams.get('game'));
 
       // Detect if running inside Telegram Mini App
       const isTelegram =
@@ -64,18 +73,19 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       // 1. Strict route-prefix matching (NEVER use loose .includes() which catches Telegram user names!)
       const isAgentRoute =
-        routeHash.startsWith('#/agent') ||
-        path.startsWith('/agent');
+        !isAffiliateOrPlayerLink &&
+        (portalParam === 'agent' || routeHash.startsWith('#/agent') || path.startsWith('/agent'));
 
       const isWithdrawalsRoute =
-        routeHash.startsWith('#/withdrawals') ||
-        path.startsWith('/withdrawals');
+        !isAffiliateOrPlayerLink &&
+        (portalParam === 'withdrawals' || routeHash.startsWith('#/withdrawals') || path.startsWith('/withdrawals'));
 
       const isAffiliateRegisterRoute =
         routeHash.startsWith('#/affiliate-register') ||
         path.startsWith('/affiliate-register');
 
       const isAffiliatePortalRoute =
+        portalParam === 'affiliate' ||
         routeHash.startsWith('#/affiliate-portal') ||
         path.startsWith('/affiliate-portal');
 
@@ -87,7 +97,7 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         path === '/admin';
 
       // 2. Standalone PWA launch guard
-      // If launched from installed PWA home screen icon, lock directly to 'agent'
+      // If launched from installed PWA home screen icon, lock directly to 'agent' (unless affiliate/player link)
       const isStandalone =
         window.matchMedia('(display-mode: standalone)').matches ||
         (window.navigator as any).standalone === true ||
@@ -109,8 +119,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return 'admin';
       }
 
-      // Affiliate player referral links MUST open player arena, never Agent/Withdrawals portal
-      if (isAffiliateReferralVisit) {
+      // Affiliate / referral / player links MUST open player arena, never Agent/Withdrawals portal
+      if (isAffiliateOrPlayerLink) {
         localStorage.removeItem('sonic_active_portal');
         return 'landing';
       }
@@ -125,8 +135,8 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         return 'landing';
       }
 
-      // 4. Saved portal fallback ONLY when URL has no explicit routing hash (Admin is NEVER a bare fallback!)
-      if (!routeHash || routeHash === '#' || routeHash === '#/') {
+      // 4. Saved portal fallback ONLY when URL has no explicit routing hash or query params
+      if ((!routeHash || routeHash === '#' || routeHash === '#/') && !window.location.search) {
         if (savedPortal === 'agent') return 'agent';
         if (savedPortal === 'withdrawals') return 'withdrawals';
       }

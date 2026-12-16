@@ -177,9 +177,17 @@ export class TelegramBotService {
     const cleanUrl = baseUrl.replace(/([?&])v=[^&]*(&|$)/g, '$1').replace(/[?&]$/, '');
     if (!paramOrExtra) return cleanUrl;
 
+    const inferLinkType = (startVal?: string): string => {
+      if (!startVal) return 'player';
+      if (/^(aff[_-]?|AFF-)/i.test(startVal)) return 'affiliate';
+      if (/^ref_/i.test(startVal)) return 'referral';
+      return 'player';
+    };
+
     if (typeof paramOrExtra === 'string') {
       const sep = cleanUrl.includes('?') ? '&' : '?';
-      return `${cleanUrl}${sep}startapp=${encodeURIComponent(paramOrExtra)}`;
+      const linkType = inferLinkType(paramOrExtra);
+      return `${cleanUrl}${sep}startapp=${encodeURIComponent(paramOrExtra)}&link_type=${linkType}`;
     }
 
     const params = new URLSearchParams();
@@ -187,6 +195,9 @@ export class TelegramBotService {
       if (v !== undefined && v !== null && v !== '') {
         params.append(k, String(v));
       }
+    }
+    if (!params.has('link_type')) {
+      params.append('link_type', inferLinkType(params.get('startapp') || params.get('ref') || undefined));
     }
     const queryStr = params.toString();
     if (!queryStr) return cleanUrl;
