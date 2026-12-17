@@ -104,9 +104,11 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         document.referrer.includes('android-app://');
 
       if (isAffiliatePortalRoute) {
+        localStorage.removeItem('sonic_active_portal');
         return 'affiliate-portal';
       }
       if (isAffiliateRegisterRoute) {
+        localStorage.removeItem('sonic_active_portal');
         return 'affiliate-register';
       }
       if (isAgentRoute) {
@@ -157,8 +159,10 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
       // 1. Explicit Hash/Path routing ALWAYS has highest priority!
       if (rawHash.startsWith('#/affiliate-portal') || path.startsWith('/affiliate-portal')) {
+        localStorage.removeItem('sonic_active_portal');
         setCurrentPage('affiliate-portal');
       } else if (rawHash.startsWith('#/affiliate-register') || path.startsWith('/affiliate-register')) {
+        localStorage.removeItem('sonic_active_portal');
         setCurrentPage('affiliate-register');
       } else if (rawHash.startsWith('#/agent') || path.startsWith('/agent')) {
         setCurrentPage('agent');
@@ -193,6 +197,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const savedTab = localStorage.getItem('sonic_agent_tab') || 'overview';
       window.location.hash = `/agent-portal?tab=${savedTab}`;
       localStorage.setItem('sonic_active_portal', 'agent');
+    } else if (page === 'affiliate-portal') {
+      window.location.hash = '/affiliate-portal';
+      localStorage.removeItem('sonic_active_portal');
+    } else if (page === 'affiliate-register') {
+      window.location.hash = '/affiliate-register';
+      localStorage.removeItem('sonic_active_portal');
     } else {
       localStorage.removeItem('sonic_active_portal');
     }
