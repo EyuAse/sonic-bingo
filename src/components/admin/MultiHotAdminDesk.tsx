@@ -124,7 +124,7 @@ export const MultiHotAdminDesk: React.FC<MultiHotAdminDeskProps> = ({ view, onNa
   const holdPercent = kpis.totalWagered > 0 ? ((kpis.netHouseProfit / kpis.totalWagered) * 100) : 0;
 
   return (
-    <div style={{ width: '100%' }}>
+    <div className="enqu-dashboard-main" style={{ width: '100%' }}>
       {/* Enqu Header Bar */}
       <div className="hd">
         {isSidebarCollapsed && (
