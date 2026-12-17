@@ -2234,16 +2234,23 @@ export const apiClient = {
       }>(res);
     },
 
-    async getMultiHotOverview() {
+    async getMultiHotOverview(params?: { period?: string; from?: string; to?: string }) {
       const adminHeaders = await getAdminAuthHeader();
-      const res = await fetch(`${API_BASE}/admin/multi-hot/overview`, {
+      const sp = new URLSearchParams();
+      if (params?.period) sp.set('period', params.period);
+      if (params?.from) sp.set('from', params.from);
+      if (params?.to) sp.set('to', params.to);
+      const qs = sp.toString() ? `?${sp.toString()}` : '';
+      const res = await fetch(`${API_BASE}/admin/multi-hot/overview${qs}`, {
         headers: { ...adminHeaders }
       });
       return handleResponse<{
         success: boolean;
+        periodLabel: string;
         kpis: {
           totalSpins: number;
           uniquePlayers: number;
+          winningPlayers: number;
           wonSpins: number;
           pendingCollectCount: number;
           gambleCount: number;
@@ -2271,19 +2278,23 @@ export const apiClient = {
       }>(res);
     },
 
-    async getMultiHotSpins(params?: { page?: number; limit?: number; status?: string; search?: string }) {
+    async getMultiHotSpins(params?: { page?: number; limit?: number; status?: string; search?: string; period?: string; from?: string; to?: string }) {
       const adminHeaders = await getAdminAuthHeader();
       const sp = new URLSearchParams();
       if (params?.page) sp.set('page', String(params.page));
       if (params?.limit) sp.set('limit', String(params.limit));
       if (params?.status && params.status !== 'all') sp.set('status', params.status);
       if (params?.search) sp.set('search', params.search);
+      if (params?.period) sp.set('period', params.period);
+      if (params?.from) sp.set('from', params.from);
+      if (params?.to) sp.set('to', params.to);
       const qs = sp.toString() ? `?${sp.toString()}` : '';
       const res = await fetch(`${API_BASE}/admin/multi-hot/spins${qs}`, {
         headers: { ...adminHeaders }
       });
       return handleResponse<{
         success: boolean;
+        periodLabel: string;
         page: number;
         limit: number;
         total: number;

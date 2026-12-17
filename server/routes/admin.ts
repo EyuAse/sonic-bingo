@@ -3899,14 +3899,20 @@ router.delete('/official-accounts/:id', requireAdmin, async (req, res) => {
 });
 
 // ── Multi Hot 5 Admin Overview & Spins Ledger (Read-Only) ──────────────────────
-router.get('/multi-hot/overview', requireAdmin, async (_req, res) => {
+router.get('/multi-hot/overview', requireAdmin, async (req, res) => {
   try {
     await ensureMultiHotTable();
-    const [allRes, todayRes, bigWinsRes] = await Promise.all([
-      query(`
-        SELECT
+    const period = String(req.query.period || 'today').trim().toLowerCase();
+    const from = req.query.from ? String(req.query.from) : undefined;
+    const to = req.query.to ? String(req.query.to) : undefined;
+    const bounds = resolveEatPeriodBounds(period, from, to);
+
+    const [periodRes, todayRes, bigWinsRes] = await Promise.all([
+      query(
+        `SELECT
           COUNT(*)::int AS total_spins,
           COUNT(DISTINCT s.user_id)::int AS unique_players,
+          COUNT(DISTINCT s.user_id) FILTER (WHERE s.win_amount > 0)::int AS winning_players,
           COALESCE(SUM(s.stake), 0)::numeric(14,2) AS total_wagered,
           COALESCE(SUM(s.win_amount), 0)::numeric(14,2) AS total_payout,
           COUNT(*) FILTER (WHERE s.win_amount > 0)::int AS won_spins,
@@ -3915,7 +3921,10 @@ router.get('/multi-hot/overview', requireAdmin, async (_req, res) => {
         FROM multi_hot_spins s
         JOIN users u ON u.id = s.user_id
         WHERE ${realPlayerSql('u')}
-      `),
+          AND s.created_at >= $1::timestamptz
+          AND s.created_at <= $2::timestamptz`,
+        [bounds.startIso, bounds.endIso]
+      ),
       query(`
         SELECT
           COUNT(*)::int AS today_spins,
@@ -3926,8 +3935,8 @@ router.get('/multi-hot/overview', requireAdmin, async (_req, res) => {
         WHERE ${realPlayerSql('u')}
           AND (s.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date = (NOW() AT TIME ZONE 'Africa/Addis_Ababa')::date
       `),
-      query(`
-        SELECT
+      query(
+        `SELECT
           s.id,
           s.client_spin_id,
           s.stake,
@@ -3940,13 +3949,17 @@ router.get('/multi-hot/overview', requireAdmin, async (_req, res) => {
           u.phone
         FROM multi_hot_spins s
         JOIN users u ON u.id = s.user_id
-        WHERE s.win_amount > 0 AND ${realPlayerSql('u')}
+        WHERE s.win_amount > 0
+          AND ${realPlayerSql('u')}
+          AND s.created_at >= $1::timestamptz
+          AND s.created_at <= $2::timestamptz
         ORDER BY s.win_amount DESC, s.created_at DESC
-        LIMIT 12
-      `)
+        LIMIT 15`,
+        [bounds.startIso, bounds.endIso]
+      )
     ]);
 
-    const a = allRes.rows[0] || {};
+    const a = periodRes.rows[0] || {};
     const t = todayRes.rows[0] || {};
     const totalWagered = parseFloat(a.total_wagered || '0');
     const totalPayout = parseFloat(a.total_payout || '0');
@@ -3955,9 +3968,11 @@ router.get('/multi-hot/overview', requireAdmin, async (_req, res) => {
 
     return res.json({
       success: true,
+      periodLabel: bounds.label,
       kpis: {
         totalSpins: parseInt(a.total_spins || '0', 10),
         uniquePlayers: parseInt(a.unique_players || '0', 10),
+        winningPlayers: parseInt(a.winning_players || '0', 10),
         wonSpins: parseInt(a.won_spins || '0', 10),
         pendingCollectCount: parseInt(a.pending_collect_count || '0', 10),
         gambleCount: parseInt(a.gamble_count || '0', 10),
@@ -3997,11 +4012,21 @@ router.get('/multi-hot/spins', requireAdmin, async (req, res) => {
     const offset = (page - 1) * limit;
     const status = String(req.query.status || 'all').trim().toLowerCase();
     const search = String(req.query.search || '').trim();
+    const period = String(req.query.period || 'today').trim().toLowerCase();
+    const from = req.query.from ? String(req.query.from) : undefined;
+    const to = req.query.to ? String(req.query.to) : undefined;
+    const bounds = resolveEatPeriodBounds(period, from, to);
 
-    const conditions: string[] = [realPlayerSql('u')];
-    const params: any[] = [];
+    const params: any[] = [bounds.startIso, bounds.endIso];
+    const conditions: string[] = [
+      realPlayerSql('u'),
+      `s.created_at >= $1::timestamptz`,
+      `s.created_at <= $2::timestamptz`
+    ];
 
-    if (status === 'won' || status === 'lost' || status === 'pending_collect') {
+    if (status === 'won' || status === 'collected') {
+      conditions.push(`s.win_amount > 0`);
+    } else if (status === 'lost' || status === 'pending_collect') {
       params.push(status);
       conditions.push(`s.status = $${params.length}`);
     }
@@ -4039,6 +4064,7 @@ router.get('/multi-hot/spins', requireAdmin, async (req, res) => {
     const total = parseInt(countRes.rows[0]?.total || '0', 10);
     return res.json({
       success: true,
+      periodLabel: bounds.label,
       page,
       limit,
       total,
