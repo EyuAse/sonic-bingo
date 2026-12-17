@@ -87,6 +87,7 @@ interface PlayerDetails {
   bingoStats?: GameStatsBreakdown;
   kenoStats?: GameStatsBreakdown;
   aviatorStats?: GameStatsBreakdown;
+  multiHotStats?: GameStatsBreakdown;
   notes: Array<{ id: string; note: string; createdBy: string; createdAt: string }>;
   txs: Array<[string, string, string, string, string]>;
   gms: Array<[string, string, string, string, string]>;
@@ -861,6 +862,13 @@ export const PlayerAccountsDesk: React.FC = () => {
                     <b>
                       {fmt(selectedDetails.aviatorStats?.gamesCount ?? 0)} bets ·{' '}
                       {selectedDetails.aviatorStats?.winsCount ?? 0} cashouts · Staked ETB {fmt(selectedDetails.aviatorStats?.totalStaked ?? 0)}
+                    </b>
+                  </div>
+                  <div className="lg">
+                    <span style={{ color: 'var(--mute)' }}>Multi Hot 5 played</span>
+                    <b>
+                      {fmt(selectedDetails.multiHotStats?.gamesCount ?? 0)} spins ·{' '}
+                      {selectedDetails.multiHotStats?.winsCount ?? 0} wins · Staked ETB {fmt(selectedDetails.multiHotStats?.totalStaked ?? 0)}
                     </b>
                   </div>
 

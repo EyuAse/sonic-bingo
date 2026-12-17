@@ -271,8 +271,8 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
     }
     const user = userRes.rows[0];
 
-    // 2. Financial Aggregates (Separated Bingo vs Keno vs Aviator)
-    const [depRes, wdRes, stakeRes, bingoWinRes, kenoStatsRes, aviatorStatsRes, notesRes, logsRes, txsRes, gamesRes, kenoGamesRes, aviatorGamesRes, refCountRes] = await Promise.all([
+    // 2. Financial Aggregates (Separated Bingo vs Keno vs Aviator vs Multi Hot 5)
+    const [depRes, wdRes, stakeRes, bingoWinRes, kenoStatsRes, aviatorStatsRes, multiHotStatsRes, notesRes, logsRes, txsRes, gamesRes, kenoGamesRes, aviatorGamesRes, refCountRes] = await Promise.all([
       // Total approved deposits (Direct + P2P)
       query(`
         SELECT COALESCE(SUM(amount), 0) as total_dep
@@ -300,14 +300,18 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
         FROM game_tickets
         WHERE user_id = $1
       `, [id]),
-      // Total Bingo won & wins count (exclude KENO_WIN_ and AVIATOR_WIN_ ledger credits)
+      // Total Bingo won & wins count (exclude Keno, Aviator, and Multi Hot 5 ledger credits)
       query(`
         SELECT COALESCE(SUM(amount), 0) as total_won, COUNT(*) as wins_count
         FROM wallet_transactions
         WHERE user_id = $1
           AND type = 'win'
           AND COALESCE(reference_code, '') NOT LIKE 'KENO_WIN_%'
+          AND COALESCE(reference_code, '') NOT LIKE 'KENO-WIN-%'
           AND COALESCE(reference_code, '') NOT LIKE 'AVIATOR_WIN_%'
+          AND COALESCE(reference_code, '') NOT LIKE 'AVIATOR-WIN-%'
+          AND COALESCE(reference_code, '') NOT LIKE 'MH5-WIN-%'
+          AND COALESCE(payment_method, '') NOT IN ('Fast Keno Prize', 'Fast Keno Wallet', 'Aviator Prize', 'Aviator Wallet', 'Multi Hot 5')
       `, [id]),
       // Total Keno staked, won & counts
       query(`
@@ -329,6 +333,16 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
         FROM aviator_bets
         WHERE user_id = $1
       `, [id]),
+      // Total Multi Hot 5 staked, won & counts
+      query(`
+        SELECT
+          COALESCE(SUM(stake), 0) as mh_stk,
+          COALESCE(SUM(win_amount), 0) as mh_won,
+          COUNT(*) as mh_count,
+          COUNT(*) FILTER (WHERE win_amount > 0) as mh_wins
+        FROM multi_hot_spins
+        WHERE user_id = $1
+      `, [id]).catch(() => ({ rows: [{ mh_stk: '0', mh_won: '0', mh_count: '0', mh_wins: '0' }] })),
       // Notes
       query(`
         SELECT id, note, created_by, created_at
@@ -437,10 +451,15 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
     const aviatorGamesCount = parseInt(aviatorStatsRes.rows[0]?.aviator_count || '0', 10);
     const aviatorWinsCount = parseInt(aviatorStatsRes.rows[0]?.aviator_wins || '0', 10);
 
-    const totalStk = Number((bingoTotalStk + kenoTotalStk + aviatorTotalStk).toFixed(2));
-    const totalWon = Number((bingoTotalWon + kenoTotalWon + aviatorTotalWon).toFixed(2));
-    const gamesCount = bingoGamesCount + kenoGamesCount + aviatorGamesCount;
-    const winsCount = bingoWinsCount + kenoWinsCount + aviatorWinsCount;
+    const multiHotTotalStk = parseFloat(multiHotStatsRes.rows[0]?.mh_stk || '0');
+    const multiHotTotalWon = parseFloat(multiHotStatsRes.rows[0]?.mh_won || '0');
+    const multiHotGamesCount = parseInt(multiHotStatsRes.rows[0]?.mh_count || '0', 10);
+    const multiHotWinsCount = parseInt(multiHotStatsRes.rows[0]?.mh_wins || '0', 10);
+
+    const totalStk = Number((bingoTotalStk + kenoTotalStk + aviatorTotalStk + multiHotTotalStk).toFixed(2));
+    const totalWon = Number((bingoTotalWon + kenoTotalWon + aviatorTotalWon + multiHotTotalWon).toFixed(2));
+    const gamesCount = bingoGamesCount + kenoGamesCount + aviatorGamesCount + multiHotGamesCount;
+    const winsCount = bingoWinsCount + kenoWinsCount + aviatorWinsCount + multiHotWinsCount;
     const netResult = Number((totalWon - totalStk).toFixed(2));
     const refCount = parseInt(refCountRes.rows[0]?.refs || '0', 10);
 
@@ -595,6 +614,13 @@ adminPlayersRouter.get('/:id/details', requireAdmin, async (req: AuthenticatedRe
           totalStaked: aviatorTotalStk,
           totalWon: aviatorTotalWon,
           netResult: Number((aviatorTotalWon - aviatorTotalStk).toFixed(2))
+        },
+        multiHotStats: {
+          gamesCount: multiHotGamesCount,
+          winsCount: multiHotWinsCount,
+          totalStaked: multiHotTotalStk,
+          totalWon: multiHotTotalWon,
+          netResult: Number((multiHotTotalWon - multiHotTotalStk).toFixed(2))
         },
         notes: notesRes.rows.map(n => ({
           id: n.id,

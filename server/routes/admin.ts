@@ -14,6 +14,7 @@ import { buildPlayerSearchCondition, resolveEatPeriodBounds } from '../utils/adm
 import { adminKenoRouter } from './admin_keno.ts';
 import { adminBingoRouter } from './admin_bingo.ts';
 import { adminAffiliatesRouter } from './admin_affiliates.ts';
+import { ensureMultiHotTable } from './multi_hot.ts';
 import { realPlayerSql, nonTestUserSql } from '../utils/adminFilters.ts';
 
 const router = Router();
@@ -3894,6 +3895,170 @@ router.delete('/official-accounts/:id', requireAdmin, async (req, res) => {
   } catch (error: any) {
     console.error('❌ [Admin Delete Official Account Error]:', error);
     return res.status(500).json({ success: false, error: 'Failed to delete official account' });
+  }
+});
+
+// ── Multi Hot 5 Admin Overview & Spins Ledger (Read-Only) ──────────────────────
+router.get('/multi-hot/overview', requireAdmin, async (_req, res) => {
+  try {
+    await ensureMultiHotTable();
+    const [allRes, todayRes, bigWinsRes] = await Promise.all([
+      query(`
+        SELECT
+          COUNT(*)::int AS total_spins,
+          COUNT(DISTINCT s.user_id)::int AS unique_players,
+          COALESCE(SUM(s.stake), 0)::numeric(14,2) AS total_wagered,
+          COALESCE(SUM(s.win_amount), 0)::numeric(14,2) AS total_payout,
+          COUNT(*) FILTER (WHERE s.win_amount > 0)::int AS won_spins,
+          COUNT(*) FILTER (WHERE s.status = 'pending_collect')::int AS pending_collect_count,
+          COUNT(*) FILTER (WHERE s.gamble_steps > 0)::int AS gamble_count
+        FROM multi_hot_spins s
+        JOIN users u ON u.id = s.user_id
+        WHERE ${realPlayerSql('u')}
+      `),
+      query(`
+        SELECT
+          COUNT(*)::int AS today_spins,
+          COALESCE(SUM(s.stake), 0)::numeric(14,2) AS today_wagered,
+          COALESCE(SUM(s.win_amount), 0)::numeric(14,2) AS today_payout
+        FROM multi_hot_spins s
+        JOIN users u ON u.id = s.user_id
+        WHERE ${realPlayerSql('u')}
+          AND (s.created_at AT TIME ZONE 'Africa/Addis_Ababa')::date = (NOW() AT TIME ZONE 'Africa/Addis_Ababa')::date
+      `),
+      query(`
+        SELECT
+          s.id,
+          s.client_spin_id,
+          s.stake,
+          s.multiplier,
+          s.win_amount,
+          s.gamble_steps,
+          s.status,
+          s.created_at,
+          u.full_name,
+          u.phone
+        FROM multi_hot_spins s
+        JOIN users u ON u.id = s.user_id
+        WHERE s.win_amount > 0 AND ${realPlayerSql('u')}
+        ORDER BY s.win_amount DESC, s.created_at DESC
+        LIMIT 12
+      `)
+    ]);
+
+    const a = allRes.rows[0] || {};
+    const t = todayRes.rows[0] || {};
+    const totalWagered = parseFloat(a.total_wagered || '0');
+    const totalPayout = parseFloat(a.total_payout || '0');
+    const todayWagered = parseFloat(t.today_wagered || '0');
+    const todayPayout = parseFloat(t.today_payout || '0');
+
+    return res.json({
+      success: true,
+      kpis: {
+        totalSpins: parseInt(a.total_spins || '0', 10),
+        uniquePlayers: parseInt(a.unique_players || '0', 10),
+        wonSpins: parseInt(a.won_spins || '0', 10),
+        pendingCollectCount: parseInt(a.pending_collect_count || '0', 10),
+        gambleCount: parseInt(a.gamble_count || '0', 10),
+        totalWagered,
+        totalPayout,
+        netHouseProfit: Number((totalWagered - totalPayout).toFixed(2)),
+        actualRtpPercent: totalWagered > 0 ? Number(((totalPayout / totalWagered) * 100).toFixed(2)) : 0,
+        todaySpins: parseInt(t.today_spins || '0', 10),
+        todayWagered,
+        todayPayout,
+        todayProfit: Number((todayWagered - todayPayout).toFixed(2))
+      },
+      recentBigWins: bigWinsRes.rows.map((r: any) => ({
+        id: r.id,
+        clientSpinId: r.client_spin_id,
+        playerName: r.full_name || 'Player',
+        playerPhone: r.phone || '',
+        stake: parseFloat(r.stake || '0'),
+        multiplier: parseInt(r.multiplier || '1', 10),
+        winAmount: parseFloat(r.win_amount || '0'),
+        gambleSteps: parseInt(r.gamble_steps || '0', 10),
+        status: r.status,
+        createdAt: r.created_at
+      }))
+    });
+  } catch (error: any) {
+    console.error('❌ [Admin Multi Hot Overview Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to load Multi Hot 5 overview' });
+  }
+});
+
+router.get('/multi-hot/spins', requireAdmin, async (req, res) => {
+  try {
+    await ensureMultiHotTable();
+    const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+    const limit = Math.min(100, Math.max(10, parseInt(String(req.query.limit || '25'), 10) || 25));
+    const offset = (page - 1) * limit;
+    const status = String(req.query.status || 'all').trim().toLowerCase();
+    const search = String(req.query.search || '').trim();
+
+    const conditions: string[] = [realPlayerSql('u')];
+    const params: any[] = [];
+
+    if (status === 'won' || status === 'lost' || status === 'pending_collect') {
+      params.push(status);
+      conditions.push(`s.status = $${params.length}`);
+    }
+
+    if (search) {
+      params.push(`%${search}%`);
+      const pIdx = params.length;
+      conditions.push(`(COALESCE(u.full_name, '') ILIKE $${pIdx} OR COALESCE(u.phone, '') ILIKE $${pIdx} OR COALESCE(s.client_spin_id, '') ILIKE $${pIdx})`);
+    }
+
+    const whereSql = `WHERE ${conditions.join(' AND ')}`;
+    const [countRes, rowsRes] = await Promise.all([
+      query(`SELECT COUNT(*)::int AS total FROM multi_hot_spins s JOIN users u ON u.id = s.user_id ${whereSql}`, params),
+      query(
+        `SELECT
+           s.id,
+           s.client_spin_id,
+           s.stake,
+           s.multiplier,
+           s.win_amount,
+           s.gamble_steps,
+           s.status,
+           s.created_at,
+           u.full_name,
+           u.phone
+         FROM multi_hot_spins s
+         JOIN users u ON u.id = s.user_id
+         ${whereSql}
+         ORDER BY s.created_at DESC
+         LIMIT $${params.length + 1} OFFSET $${params.length + 2}`,
+        [...params, limit, offset]
+      )
+    ]);
+
+    const total = parseInt(countRes.rows[0]?.total || '0', 10);
+    return res.json({
+      success: true,
+      page,
+      limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / limit)),
+      spins: rowsRes.rows.map((r: any) => ({
+        id: r.id,
+        clientSpinId: r.client_spin_id,
+        playerName: r.full_name || 'Player',
+        playerPhone: r.phone || '',
+        stake: parseFloat(r.stake || '0'),
+        multiplier: parseInt(r.multiplier || '1', 10),
+        winAmount: parseFloat(r.win_amount || '0'),
+        gambleSteps: parseInt(r.gamble_steps || '0', 10),
+        status: r.status,
+        createdAt: r.created_at
+      }))
+    });
+  } catch (error: any) {
+    console.error('❌ [Admin Multi Hot Spins Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to load Multi Hot 5 spins' });
   }
 });
 

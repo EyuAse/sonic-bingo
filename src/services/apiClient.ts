@@ -2234,6 +2234,75 @@ export const apiClient = {
       }>(res);
     },
 
+    async getMultiHotOverview() {
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/multi-hot/overview`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        kpis: {
+          totalSpins: number;
+          uniquePlayers: number;
+          wonSpins: number;
+          pendingCollectCount: number;
+          gambleCount: number;
+          totalWagered: number;
+          totalPayout: number;
+          netHouseProfit: number;
+          actualRtpPercent: number;
+          todaySpins: number;
+          todayWagered: number;
+          todayPayout: number;
+          todayProfit: number;
+        };
+        recentBigWins: Array<{
+          id: string;
+          clientSpinId: string;
+          playerName: string;
+          playerPhone: string;
+          stake: number;
+          multiplier: number;
+          winAmount: number;
+          gambleSteps: number;
+          status: string;
+          createdAt: string;
+        }>;
+      }>(res);
+    },
+
+    async getMultiHotSpins(params?: { page?: number; limit?: number; status?: string; search?: string }) {
+      const adminHeaders = await getAdminAuthHeader();
+      const sp = new URLSearchParams();
+      if (params?.page) sp.set('page', String(params.page));
+      if (params?.limit) sp.set('limit', String(params.limit));
+      if (params?.status && params.status !== 'all') sp.set('status', params.status);
+      if (params?.search) sp.set('search', params.search);
+      const qs = sp.toString() ? `?${sp.toString()}` : '';
+      const res = await fetch(`${API_BASE}/admin/multi-hot/spins${qs}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        page: number;
+        limit: number;
+        total: number;
+        totalPages: number;
+        spins: Array<{
+          id: string;
+          clientSpinId: string;
+          playerName: string;
+          playerPhone: string;
+          stake: number;
+          multiplier: number;
+          winAmount: number;
+          gambleSteps: number;
+          status: string;
+          createdAt: string;
+        }>;
+      }>(res);
+    },
+
     async getKenoOverview(period: string = 'today') {
       const adminHeaders = await getAdminAuthHeader();
       const res = await fetch(`${API_BASE}/admin/keno/overview?period=${encodeURIComponent(period)}`, {

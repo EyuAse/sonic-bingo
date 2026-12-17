@@ -19,6 +19,8 @@ export type AdminTab =
   | 'keno-ledger'
   | 'aviator-dashboard'
   | 'aviator-ledger'
+  | 'multi-hot-dashboard'
+  | 'multi-hot-ledger'
   | 'telegram-bot'
   | 'agents'
   | 'agent-recharges'
@@ -160,6 +162,15 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
       subItems: [
         { id: 'aviator-dashboard', label: 'Aviator Dashboard', statusTag: 'Live' },
         { id: 'aviator-ledger', label: 'Rounds & Bets', statusTag: 'Audit' }
+      ]
+    },
+    {
+      id: 'multi-hot-game',
+      label: 'Multi Hot 5',
+      iconPath: IC.jp,
+      subItems: [
+        { id: 'multi-hot-dashboard', label: 'Multi Hot Dashboard', statusTag: 'Live' },
+        { id: 'multi-hot-ledger', label: 'Spins Ledger', statusTag: 'Audit' }
       ]
     },
     {

@@ -14,6 +14,7 @@ import { AllGamesHistoryDesk } from '../components/admin/AllGamesHistoryDesk.tsx
 import { KenoAdminDesk } from '../components/admin/KenoAdminDesk.tsx';
 
 const AviatorAdminDesk = React.lazy(() => import('../components/admin/AviatorAdminDesk.tsx'));
+const MultiHotAdminDesk = React.lazy(() => import('../components/admin/MultiHotAdminDesk.tsx'));
 import { TelegramBotDesk } from '../components/admin/TelegramBotDesk.tsx';
 import { BotEngineControllerDesk } from '../components/admin/BotEngineControllerDesk.tsx';
 import { AgentsDesk } from '../components/admin/AgentsDesk.tsx';
@@ -50,6 +51,8 @@ const TAB_TITLES: Record<AdminTab, string> = {
   'keno-ledger': '🎟️ Keno Rounds & Tickets',
   'aviator-dashboard': '✈️ Aviator Dashboard',
   'aviator-ledger': '🚀 Aviator Rounds & Bets',
+  'multi-hot-dashboard': '🎰 Multi Hot 5 Dashboard',
+  'multi-hot-ledger': '🍒 Multi Hot 5 Spins',
   'telegram-bot': '📢 Telegram Bot',
   agents: '🤝 Agents',
   'affiliates-dir': '💼 Affiliate Manager',
@@ -98,6 +101,8 @@ export const AdminPage: React.FC = () => {
     activeTab === 'keno-ledger' ||
     activeTab === 'aviator-dashboard' ||
     activeTab === 'aviator-ledger' ||
+    activeTab === 'multi-hot-dashboard' ||
+    activeTab === 'multi-hot-ledger' ||
     activeTab === 'bot-engine' ||
     activeTab === 'bot-players' ||
     activeTab === 'settings' ||
@@ -346,6 +351,22 @@ export const AdminPage: React.FC = () => {
             >
               <AviatorAdminDesk
                 view={activeTab === 'aviator-dashboard' ? 'dashboard' : 'ledger'}
+                onNavigateView={setActiveTab}
+              />
+            </React.Suspense>
+          )}
+
+          {/* TAB 6d: MULTI HOT 5 ADMIN DASHBOARD & LEDGER */}
+          {(activeTab === 'multi-hot-dashboard' || activeTab === 'multi-hot-ledger') && (
+            <React.Suspense
+              fallback={
+                <div style={{ padding: '24px', textAlign: 'center', color: 'var(--mute)' }}>
+                  Loading Multi Hot 5 Desk...
+                </div>
+              }
+            >
+              <MultiHotAdminDesk
+                view={activeTab === 'multi-hot-dashboard' ? 'dashboard' : 'ledger'}
                 onNavigateView={setActiveTab}
               />
             </React.Suspense>
