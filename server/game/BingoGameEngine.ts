@@ -2013,10 +2013,11 @@ class BingoGameEngine {
     room.tickets.forEach(list => allRealTickets.push(...list));
 
     const depositedRealTickets = allRealTickets.filter(t => this.isDepositedUser(t.userId));
-    // Exclude 0-deposit players whenever any depositor or bot exists; only allow them if 100% of human-only room has 0 deposits
-    const eligibleRealTickets = depositedRealTickets.length > 0
-      ? depositedRealTickets
-      : (room.opponentCards.length === 0 ? allRealTickets : []);
+    // Daytime (bots > 0): keep strict 0-deposit exclusion.
+    // Human-only (0 bots): pick fairly across allRealTickets so 1 depositor vs bonus accounts never gets 100% guaranteed wins.
+    const eligibleRealTickets = room.opponentCards.length === 0
+      ? allRealTickets
+      : depositedRealTickets;
 
     if (room.targetWinnerType === 'real' && eligibleRealTickets.length > 0) {
       chosenRealTicket = eligibleRealTickets[Math.floor(Math.random() * eligibleRealTickets.length)];
@@ -2038,7 +2039,7 @@ class BingoGameEngine {
         targetCardMatrix = randomOpponent.cardMatrix;
       }
     } else if (eligibleRealTickets.length > 0) {
-      chosenRealTicket = eligibleRealTickets[0];
+      chosenRealTicket = eligibleRealTickets[Math.floor(Math.random() * eligibleRealTickets.length)];
       targetCardMatrix = chosenRealTicket.cardMatrix;
     }
 
@@ -2345,9 +2346,9 @@ class BingoGameEngine {
       room.tickets.forEach(list => allRealTickets.push(...list));
 
       const depositedRealTickets = allRealTickets.filter(t => this.isDepositedUser(t.userId));
-      const eligibleRealTickets = depositedRealTickets.length > 0
-        ? depositedRealTickets
-        : (room.opponentCards.length === 0 ? allRealTickets : []);
+      const eligibleRealTickets = room.opponentCards.length === 0
+        ? allRealTickets
+        : depositedRealTickets;
 
       let targetCardMatrix: BingoCell[] | null = null;
       if (room.targetWinnerType === 'real' && eligibleRealTickets.length > 0) {
@@ -2363,7 +2364,7 @@ class BingoGameEngine {
         const bot = botPool[Math.floor(Math.random() * botPool.length)];
         targetCardMatrix = bot.cardMatrix;
       } else if (eligibleRealTickets.length > 0) {
-        targetCardMatrix = eligibleRealTickets[0].cardMatrix;
+        targetCardMatrix = eligibleRealTickets[Math.floor(Math.random() * eligibleRealTickets.length)].cardMatrix;
       }
 
       if (!targetCardMatrix) continue;

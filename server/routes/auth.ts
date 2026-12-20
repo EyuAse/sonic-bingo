@@ -8,6 +8,29 @@ import { io } from '../io.ts';
 const router = Router();
 
 /**
+ * Normalizes Ethiopian phone formats (+2519..., 2519..., 9..., 09..., +2517..., 2517..., 7..., 07...)
+ * into canonical `09xxxxxxxx` / `07xxxxxxxx` plus `+251...` legacy variant for matching.
+ */
+function normalizeEthiopianPhone(rawPhone?: string | null): { canonical: string | null; alt: string | null } {
+  if (!rawPhone || typeof rawPhone !== 'string' || !rawPhone.trim()) {
+    return { canonical: null, alt: null };
+  }
+  const trimmed = rawPhone.trim();
+  const digitsOnly = trimmed.replace(/\D+/g, '');
+  if (digitsOnly.startsWith('251') && digitsOnly.length === 12) {
+    const local9 = digitsOnly.slice(3);
+    return { canonical: '0' + local9, alt: '+251' + local9 };
+  }
+  if ((digitsOnly.startsWith('09') || digitsOnly.startsWith('07')) && digitsOnly.length === 10) {
+    return { canonical: digitsOnly, alt: '+251' + digitsOnly.slice(1) };
+  }
+  if ((digitsOnly.startsWith('9') || digitsOnly.startsWith('7')) && digitsOnly.length === 9) {
+    return { canonical: '0' + digitsOnly, alt: '+251' + digitsOnly };
+  }
+  return { canonical: trimmed, alt: trimmed };
+}
+
+/**
  * Admin Cashier PIN Authentication
  * Authenticates with PIN (default 1234) and returns an official Admin JWT token
  */
@@ -416,8 +439,14 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Phone and PIN are required' });
     }
 
-    const cleanPhone = phone.trim();
-    const existingUser = await query('SELECT id FROM users WHERE phone = $1 LIMIT 1', [cleanPhone]);
+    const { canonical: cleanPhone, alt: altPhone } = normalizeEthiopianPhone(phone);
+    if (!cleanPhone) {
+      return res.status(400).json({ success: false, error: 'Valid phone number is required' });
+    }
+    const existingUser = await query(
+      'SELECT id FROM users WHERE phone = $1 OR phone = $2 LIMIT 1',
+      [cleanPhone, altPhone || cleanPhone]
+    );
     if (existingUser.rows.length > 0) {
       return res.status(400).json({ success: false, error: 'An account with this phone number already exists. Please log in.' });
     }
@@ -583,13 +612,16 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Phone and PIN are required' });
     }
 
+    const rawInput = phone.trim();
+    const { canonical: normPhone, alt: altPhone } = normalizeEthiopianPhone(rawInput);
+
     const userRes = await query(
       `SELECT u.*, w.balance, w.bonus, w.locked_balance 
        FROM users u 
        LEFT JOIN wallets w ON u.id = w.user_id 
-       WHERE u.phone = $1 OR u.telegram_username = $1
+       WHERE u.phone = $1 OR u.phone = $2 OR u.telegram_username = $3
        LIMIT 1`,
-      [phone.trim()]
+      [normPhone || rawInput, altPhone || rawInput, rawInput]
     );
 
     if (userRes.rows.length === 0) {
@@ -766,7 +798,19 @@ router.put('/profile', requireAuth, async (req: AuthenticatedRequest, res) => {
     let idx = 1;
 
     if (phone !== undefined) {
-      const cleanPhone = phone && typeof phone === 'string' ? phone.trim() : null;
+      const { canonical: cleanPhone, alt: altPhone } = normalizeEthiopianPhone(phone);
+      if (cleanPhone) {
+        const dupPhoneRes = await query(
+          `SELECT id FROM users WHERE (phone = $1 OR phone = $2) AND id <> $3 LIMIT 1`,
+          [cleanPhone, altPhone || cleanPhone, userId]
+        );
+        if (dupPhoneRes.rows.length > 0) {
+          return res.status(400).json({
+            success: false,
+            error: 'This phone number is already linked to another account.'
+          });
+        }
+      }
       updates.push(`phone = $${idx++}`);
       values.push(cleanPhone);
       if (cleanPhone) {
