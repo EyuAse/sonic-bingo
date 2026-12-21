@@ -184,11 +184,11 @@ class BingoGameEngine {
   // Phase 2: Room 10 Anti-Churn & Loss-Streak Session Tracker (userId -> streak stats)
   private playerSessionStreaks: Map<string, { consecutiveLosses: number; recentWins: number; lastActive: number }> = new Map();
 
-  // Phase 2 & 6: Standby Bot Engine Configuration (Configurable from Admin Desk & 0-60 slider)
+  // Phase 2 & 6: Standby Bot Engine Configuration (Configurable from Admin Desk & 0-100 slider)
   private botConfig: BotEngineConfig = {
     mode: 'dynamic',
     minBots: 2,
-    maxBots: 60,
+    maxBots: 100,
     fixedCount: 20,
     staggeredJoin: true,
     livingClock: true
@@ -1310,7 +1310,7 @@ class BingoGameEngine {
     if (this.botConfig.mode === 'disabled') {
       fullRoundTarget = 0;
     } else if (this.botConfig.mode === 'fixed') {
-      fullRoundTarget = Math.max(0, Math.min(60, this.botConfig.fixedCount ?? 20));
+      fullRoundTarget = Math.max(0, Math.min(100, this.botConfig.fixedCount ?? 20));
     } else {
       if (forceRotate || room.dynamicBotTarget === null || room.dynamicBotTarget === undefined) {
         fullRoundTarget = calculateRoom10TargetBots(room.dynamicBotTarget);
@@ -1469,7 +1469,7 @@ class BingoGameEngine {
           room.targetBotsToSeed = [];
           room.opponentCards = [];
         } else if (this.botConfig.mode === 'fixed') {
-          room.dynamicBotTarget = Math.max(0, Math.min(60, this.botConfig.fixedCount));
+          room.dynamicBotTarget = Math.max(0, Math.min(100, this.botConfig.fixedCount));
           room.targetBotsToSeed = sampleStandbyBots(room.dynamicBotTarget);
         } else {
           room.dynamicBotTarget = calculateRoom10TargetBots(room.dynamicBotTarget);
@@ -1488,10 +1488,14 @@ class BingoGameEngine {
           }
 
           for (let i = 0; i < baselineBots.length; i++) {
+            if (assignedIds.size >= TOTAL_CARTELAS) break;
             let botCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
-            while (assignedIds.has(botCartelaId)) {
+            let attempts = 0;
+            while (assignedIds.has(botCartelaId) && attempts < 1000) {
               botCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
+              attempts++;
             }
+            if (assignedIds.has(botCartelaId)) continue;
             assignedIds.add(botCartelaId);
             const b = baselineBots[i];
             room.opponentCards.push({
@@ -1631,8 +1635,8 @@ class BingoGameEngine {
         const desiredBotCount = getTargetBotsForElapsedSecond(totalTarget, elapsedSeconds, LOBBY_DURATION_SECONDS);
 
         if (room10.opponentCards.length < desiredBotCount) {
-          // Allow smooth bursts of 1 to 3 bots per second tick to match the arrival curve
-          const botsToAdd = Math.min(desiredBotCount - room10.opponentCards.length, 3);
+          // Allow smooth bursts up to 6 bots/sec so 80-100 peak bots arrive smoothly within 25s
+          const botsToAdd = Math.min(desiredBotCount - room10.opponentCards.length, 6);
           const assignedIds = new Set<number>();
           room10.tickets.forEach(list => list.forEach(t => assignedIds.add(t.cartelaId)));
           if (room10.nextRoundTickets) {
@@ -1642,15 +1646,19 @@ class BingoGameEngine {
 
           let injectedCount = 0;
           for (let b = 0; b < botsToAdd; b++) {
+            if (assignedIds.size >= TOTAL_CARTELAS) break;
             const nextBotIdx = room10.opponentCards.length;
             if (nextBotIdx >= room10.targetBotsToSeed.length) break;
 
             const nextBot = room10.targetBotsToSeed[nextBotIdx];
 
             let botCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
-            while (assignedIds.has(botCartelaId)) {
+            let attempts = 0;
+            while (assignedIds.has(botCartelaId) && attempts < 1000) {
               botCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
+              attempts++;
             }
+            if (assignedIds.has(botCartelaId)) continue;
             assignedIds.add(botCartelaId);
 
             room10.opponentCards.push({
@@ -1755,10 +1763,14 @@ class BingoGameEngine {
             room.tickets.forEach(list => list.forEach(t => assignedIds.add(t.cartelaId)));
 
             for (let i = 0; i < 3; i++) {
+              if (assignedIds.size >= TOTAL_CARTELAS) break;
               let botCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
-              while (assignedIds.has(botCartelaId)) {
+              let attempts = 0;
+              while (assignedIds.has(botCartelaId) && attempts < 1000) {
                 botCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
+                attempts++;
               }
+              if (assignedIds.has(botCartelaId)) continue;
               assignedIds.add(botCartelaId);
               const botProfile = botPool[i];
               room.opponentCards.push({

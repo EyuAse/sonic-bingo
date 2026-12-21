@@ -36,23 +36,23 @@ async function runTests() {
     { hour: 9, min: 30, expMin: 15, expMax: 20, label: '09:30 AM (3:30 - Morning Traffic)' },
     { hour: 10, min: 59, expMin: 15, expMax: 20, label: '10:59 AM (እስከ 5:00 - Late Morning)' },
 
-    // 4. ከ 5:00 – እስከ 7:00 (11:00 AM – 12:59 PM): 20 to 30 bots
-    { hour: 11, min: 0, expMin: 20, expMax: 30, label: '11:00 AM (ከ 5:00 - Midday Starts)' },
-    { hour: 12, min: 30, expMin: 20, expMax: 30, label: '12:30 PM (6:30 - Midday)' },
+    // 4. ከ 5:00 – እስከ 7:00 (11:00 AM – 12:59 PM): 20 to 40 bots
+    { hour: 11, min: 0, expMin: 20, expMax: 40, label: '11:00 AM (ከ 5:00 - Midday Starts)' },
+    { hour: 12, min: 30, expMin: 20, expMax: 40, label: '12:30 PM (6:30 - Midday)' },
 
-    // 5. ከ 7:00 በኋላ – እስከ 9:00 (01:00 PM – 02:59 PM): 35 to 40 bots
-    { hour: 13, min: 0, expMin: 35, expMax: 40, label: '01:00 PM (ከ 7:00 - Afternoon)' },
-    { hour: 14, min: 45, expMin: 35, expMax: 40, label: '02:45 PM (እስከ 9:00 - Pre-Evening)' },
+    // 5. ከ 7:00 በኋላ – እስከ 9:00 (01:00 PM – 02:59 PM): 40 to 60 bots
+    { hour: 13, min: 0, expMin: 40, expMax: 60, label: '01:00 PM (ከ 7:00 - Afternoon)' },
+    { hour: 14, min: 45, expMin: 40, expMax: 60, label: '02:45 PM (እስከ 9:00 - Pre-Evening)' },
 
-    // 6. ከ 9:00 በኋላ – እስከ 11:00 (03:00 PM – 04:59 PM): 40 to 50 bots
-    { hour: 15, min: 0, expMin: 40, expMax: 50, label: '03:00 PM (ከ 9:00 - Pre-Evening Ramp)' },
-    { hour: 16, min: 45, expMin: 40, expMax: 50, label: '04:45 PM (እስከ 11:00 - Pre-Evening Ramp)' },
+    // 6. ከ 9:00 በኋላ – እስከ 11:00 (03:00 PM – 04:59 PM): 60 to 80 bots
+    { hour: 15, min: 0, expMin: 60, expMax: 80, label: '03:00 PM (ከ 9:00 - Pre-Evening Ramp)' },
+    { hour: 16, min: 45, expMin: 60, expMax: 80, label: '04:45 PM (እስከ 11:00 - Pre-Evening Ramp)' },
 
-    // 7. ከ 11:00 በኋላ – እስከ ምሽቱ 5:00 (05:00 PM – 10:59 PM): 50 to 60 bots (MAX 60)
-    { hour: 17, min: 0, expMin: 50, expMax: 60, label: '05:00 PM (ከ 11:00 - Peak Rush Starts)' },
-    { hour: 18, min: 30, expMin: 50, expMax: 60, label: '06:30 PM (ምሽቱ 12:30 - Evening Gaming)' },
-    { hour: 20, min: 0, expMin: 50, expMax: 60, label: '08:00 PM (ምሽቱ 2:00 - Prime Time)' },
-    { hour: 22, min: 45, expMin: 50, expMax: 60, label: '10:45 PM (እስከ ምሽቱ 5:00 - Bedtime Peak)' },
+    // 7. ከ 11:00 በኋላ – እስከ ምሽቱ 5:00 (05:00 PM – 10:59 PM): 80 to 100 bots (MAX 100)
+    { hour: 17, min: 0, expMin: 80, expMax: 100, label: '05:00 PM (ከ 11:00 - Peak Rush Starts)' },
+    { hour: 18, min: 30, expMin: 80, expMax: 100, label: '06:30 PM (ምሽቱ 12:30 - Evening Gaming)' },
+    { hour: 20, min: 0, expMin: 80, expMax: 100, label: '08:00 PM (ምሽቱ 2:00 - Prime Time)' },
+    { hour: 22, min: 45, expMin: 80, expMax: 100, label: '10:45 PM (እስከ ምሽቱ 5:00 - Bedtime Peak)' },
 
     // 8. ከ ምሽቱ 5:00 በኋላ – እስከ ሌሊቱ 7:00 (11:00 PM – 12:59 AM): 20 to 25 bots
     { hour: 23, min: 0, expMin: 20, expMax: 25, label: '11:00 PM (ከ ምሽቱ 5:00 - Late Night Taper)' },
@@ -77,8 +77,8 @@ async function runTests() {
   }
   console.log('✅ All 24-hour schedule bounds verified successfully!\n');
 
-  // Test 2: Markovian Drift Stability in Evening Super Peak (17:00 - 23:00 EAT -> 50 to 60 bots)
-  console.log('2️⃣ Testing Markovian Drift Stability Across 50 Consecutive Rounds (Peak Hours 50-60 Bots):');
+  // Test 2: Markovian Drift Stability in Evening Super Peak (17:00 - 23:00 EAT -> 80 to 100 bots)
+  console.log('2️⃣ Testing Markovian Drift Stability Across 50 Consecutive Rounds (Peak Hours 80-100 Bots):');
   const peakDate = createDateAtEATHour(20, 0); // 08:00 PM EAT
   let currentTarget = calculateRoom10TargetBots(undefined, peakDate);
   console.log(`   • Initial Round 1 Target: ${currentTarget} bots`);
@@ -89,8 +89,8 @@ async function runTests() {
     if (delta > 5) {
       throw new Error(`❌ Excessive drift in Round ${round}: previous=${currentTarget}, next=${nextTarget}, delta=${delta}`);
     }
-    if (nextTarget < 50 || nextTarget > 60) {
-      throw new Error(`❌ Peak bounds violated in Round ${round}: target=${nextTarget} (expected [50, 60])`);
+    if (nextTarget < 80 || nextTarget > 100) {
+      throw new Error(`❌ Peak bounds violated in Round ${round}: target=${nextTarget} (expected [80, 100])`);
     }
     currentTarget = nextTarget;
   }
@@ -98,17 +98,17 @@ async function runTests() {
   console.log('✅ Markovian drift is 100% stable with max step <= 5 bots!\n');
 
   // Test 3: Hard Maximum Cap Verification
-  console.log('3️⃣ Testing Hard Maximum Cap (Never > 60 Bots):');
+  console.log('3️⃣ Testing Hard Maximum Cap (Never > 100 Bots):');
   for (let h = 0; h < 24; h++) {
     for (let m = 0; m < 60; m += 15) {
       const d = createDateAtEATHour(h, m);
-      const target = calculateRoom10TargetBots(60, d);
-      if (target > 60) {
+      const target = calculateRoom10TargetBots(100, d);
+      if (target > 100) {
         throw new Error(`❌ Hard cap violated at ${h}:${m}: target was ${target}`);
       }
     }
   }
-  console.log('✅ Hard maximum cap of 60 bots verified across all 1,440 minutes of the day!\n');
+  console.log('✅ Hard maximum cap of 100 bots verified across all 1,440 minutes of the day!\n');
 
   // Test 4: Multi-Room Isolation & Zero Side-Effects (Rooms 20, 50, 100)
   console.log('4️⃣ Testing Multi-Room Isolation Firewall:');
