@@ -226,7 +226,9 @@ adminCashflowRouter.get('/kpis', requireAdmin, async (req: AuthenticatedRequest,
           COALESCE(SUM(b.payout_amount) FILTER (WHERE b.status = 'cashed_out'), 0) AS won
         FROM aviator_bets b
         JOIN users u ON b.user_id = u.id
-        WHERE b.created_at >= $1 AND b.created_at <= $2 AND ${realPlayerSql('u')}
+        WHERE b.created_at >= $1 AND b.created_at <= $2
+          AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
+          AND ${realPlayerSql('u')}
       `, [startIso, endIso])
     ]);
 

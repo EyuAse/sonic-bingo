@@ -106,11 +106,12 @@ export class AviatorWalletAdapter {
         );
         if (existingTx.rows.length > 0) {
           return {
-            success: true,
+            success: false,
             alreadyProcessed: true,
+            error: 'Duplicate bet reference; please retry',
             balanceAfter: currentBalance,
             bonusAfter: currentBonus,
-            referenceCode: ref,
+            referenceCode: '',
             usedBonus: false,
             realDeducted: 0,
             bonusDeducted: 0

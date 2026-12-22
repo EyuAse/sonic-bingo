@@ -132,6 +132,7 @@ export class AviatorGameEngine extends EventEmitter {
 
   private realBets: Map<string, AviatorRealBet> = new Map(); // key: `${userId}:${slotIndex}`
   private settlingKeys: Set<string> = new Set();
+  private betAttemptCounter: Map<string, number> = new Map();
   private prevFeedSnapshot: AviatorFeedRow[] = [];
   private prevTotalBetsCount: number = 0;
   private onlinePlayersCount: number = 0;
@@ -272,6 +273,7 @@ export class AviatorGameEngine extends EventEmitter {
     this.roundId = '';
     this.realBets.clear();
     this.settlingKeys.clear();
+    this.betAttemptCounter.clear();
 
     this.serverSeed = generateServerSeed();
     this.serverSeedHash = sha256Hex(this.serverSeed);
@@ -520,11 +522,18 @@ export class AviatorGameEngine extends EventEmitter {
         return { success: false, error: 'Betting closed for current flight' };
       }
 
-      const idempotencyKey = `r${targetRoundNumber}_u${resolvedId.replace(/-/g, '').slice(0, 12)}_s${slotIndex}`;
+      const attempt = (this.betAttemptCounter.get(key) || 0) + 1;
+      this.betAttemptCounter.set(key, attempt);
+      const idempotencyKey = `r${targetRoundNumber}_u${resolvedId.replace(/-/g, '').slice(0, 12)}_s${slotIndex}_a${attempt}`;
       const debit = await aviatorWalletAdapter.deductBet(resolvedId, amount, roundId, targetRoundNumber, idempotencyKey);
 
       if (!debit.success) {
         return { success: false, error: debit.error || 'Insufficient balance' };
+      }
+
+      // Hard invariant: never allow a zero-cost active bet row (prevents cancel -> re-bet exploit)
+      if (debit.alreadyProcessed || ((debit.realDeducted || 0) <= 0 && (debit.bonusDeducted || 0) <= 0)) {
+        return { success: false, error: 'Wallet deduction required for bet' };
       }
 
       // If takeoff or round turnover happened while awaiting Neon DB, immediately refund safely

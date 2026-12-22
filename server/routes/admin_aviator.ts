@@ -43,6 +43,7 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
          JOIN users u ON b.user_id = u.id
          WHERE b.created_at >= $1
            AND b.created_at <= $2
+           AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
            AND ${realPlayerSql('u')}`,
         [startIso, endIso]
       ),
@@ -70,12 +71,14 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
              JOIN users u ON b.user_id = u.id
              WHERE b.round_number = r.round_number
                AND b.status NOT IN ('cancelled', 'refunded')
+               AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
                AND ${realPlayerSql('u')}
            ), 0) AS bets_count,
            COALESCE((
              SELECT COUNT(DISTINCT b.user_id) FROM aviator_bets b
              JOIN users u ON b.user_id = u.id
              WHERE b.round_number = r.round_number
+               AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
                AND ${realPlayerSql('u')}
            ), 0) AS unique_players,
            COALESCE((
@@ -84,6 +87,7 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
              WHERE b.round_number = r.round_number
                AND b.is_bonus = FALSE
                AND b.status NOT IN ('cancelled', 'refunded')
+               AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
                AND ${realPlayerSql('u')}
            ), 0) AS real_wagered,
            COALESCE((
@@ -91,6 +95,7 @@ adminAviatorRouter.get('/overview', requireAdmin, async (req: AuthenticatedReque
              JOIN users u ON b.user_id = u.id
              WHERE b.round_number = r.round_number
                AND b.status = 'cashed_out'
+               AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
                AND ${realPlayerSql('u')}
            ), 0) AS real_payout
          FROM aviator_rounds r
@@ -219,12 +224,14 @@ adminAviatorRouter.get('/rounds', requireAdmin, async (req: AuthenticatedRequest
                 JOIN users u ON b.user_id = u.id
                 WHERE b.round_number = r.round_number
                   AND b.status NOT IN ('cancelled', 'refunded')
+                  AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
                   AND ${realPlayerSql('u')}
               ), 0) AS bets_count,
               COALESCE((
                 SELECT COUNT(DISTINCT b.user_id) FROM aviator_bets b
                 JOIN users u ON b.user_id = u.id
                 WHERE b.round_number = r.round_number
+                  AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
                   AND ${realPlayerSql('u')}
               ), 0) AS unique_players,
               COALESCE((
@@ -233,6 +240,7 @@ adminAviatorRouter.get('/rounds', requireAdmin, async (req: AuthenticatedRequest
                 WHERE b.round_number = r.round_number
                   AND b.is_bonus = FALSE
                   AND b.status NOT IN ('cancelled', 'refunded')
+                  AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
                   AND ${realPlayerSql('u')}
               ), 0) AS real_wagered,
               COALESCE((
@@ -241,6 +249,7 @@ adminAviatorRouter.get('/rounds', requireAdmin, async (req: AuthenticatedRequest
                 WHERE b.round_number = r.round_number
                   AND b.status = 'cashed_out'
                   AND b.is_bonus = FALSE
+                  AND (COALESCE(b.real_deducted, 0) + COALESCE(b.bonus_deducted, 0)) > 0
                   AND ${realPlayerSql('u')}
               ), 0) AS real_payout
        FROM aviator_rounds r
