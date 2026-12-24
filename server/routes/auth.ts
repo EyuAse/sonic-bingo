@@ -32,25 +32,62 @@ function normalizeEthiopianPhone(rawPhone?: string | null): { canonical: string 
 
 /**
  * Admin Cashier PIN Authentication
- * Authenticates with PIN (default 1234) and returns an official Admin JWT token
+const adminLoginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function safeEqualSecret(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
+/**
+ * Admin PIN Authentication Endpoint
+ * Authenticates against process.env.ADMIN_PIN with rate limiting and returns an official Admin JWT token.
  */
 router.post('/admin-login', async (req, res) => {
   try {
-    const { pin } = req.body;
-    if (!pin) {
-      return res.status(400).json({ success: false, error: 'Admin PIN is required' });
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const attempt = adminLoginAttempts.get(clientIp);
+    if (attempt && attempt.resetAt > now && attempt.count >= 5) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many failed Admin login attempts. Please wait 15 minutes and try again.'
+      });
+    }
+    if (attempt && attempt.resetAt <= now) {
+      adminLoginAttempts.delete(clientIp);
     }
 
-    if (pin !== '1234' && pin !== process.env.ADMIN_PIN) {
-      return res.status(401).json({ success: false, error: 'Invalid Admin PIN.' });
+    const { pin } = req.body;
+    const cleanPin = typeof pin === 'string' ? pin.trim() : '';
+    if (!cleanPin) {
+      return res.status(400).json({ success: false, error: 'Admin password is required' });
     }
+
+    const expectedPin = (process.env.ADMIN_PIN || '').trim();
+    if (!expectedPin || expectedPin === '1234') {
+      return res.status(503).json({
+        success: false,
+        error: 'Admin password is not securely configured on the server.'
+      });
+    }
+
+    if (!safeEqualSecret(cleanPin, expectedPin)) {
+      const current = adminLoginAttempts.get(clientIp);
+      const nextCount = (current && current.resetAt > now ? current.count : 0) + 1;
+      adminLoginAttempts.set(clientIp, { count: nextCount, resetAt: now + 15 * 60 * 1000 });
+      return res.status(401).json({ success: false, error: 'Invalid Admin password.' });
+    }
+
+    adminLoginAttempts.delete(clientIp);
 
     // Find or create the Admin Cashier account
     let adminRes = await query(`SELECT * FROM users WHERE role = 'admin' LIMIT 1`);
     let adminRow = adminRes.rows[0];
 
     if (!adminRow) {
-      const hashedPin = await bcrypt.hash('1234', 10);
+      const hashedPin = await bcrypt.hash(expectedPin, 10);
       const newAdmin = await query(
         `INSERT INTO users (phone, full_name, pin_hash, role, status)
          VALUES ('0998983344', 'Mekonen Woldekidane (Cashier)', $1, 'admin', 'active')

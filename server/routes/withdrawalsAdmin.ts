@@ -45,8 +45,9 @@ async function ensureWithdrawalColumns() {
 ensureWithdrawalColumns().catch(() => {});
 
 const JWT_SECRET = process.env.JWT_SECRET || 'sonic_bingo_super_secret_production_key_2026_et';
-const WITHDRAWAL_ADMIN_PIN = process.env.WITHDRAWAL_ADMIN_PIN || '5678';
-const SUPER_ADMIN_PIN = process.env.ADMIN_PIN || '1234';
+const WITHDRAWAL_ADMIN_PIN = (process.env.WITHDRAWAL_ADMIN_PIN || '').trim();
+const SUPER_ADMIN_PIN = (process.env.ADMIN_PIN || '').trim();
+const wdLoginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 export interface WithdrawalAdminUser {
   role: 'withdrawal_admin' | 'admin';
@@ -89,6 +90,19 @@ export const requireWithdrawalAdmin = (req: WithdrawalAdminRequest, res: Respons
  */
 router.post('/login', async (req: Request, res: Response) => {
   try {
+    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    const attempt = wdLoginAttempts.get(clientIp);
+    if (attempt && attempt.resetAt > now && attempt.count >= 5) {
+      return res.status(429).json({
+        success: false,
+        error: 'Too many failed login attempts. Please wait 15 minutes and try again.'
+      });
+    }
+    if (attempt && attempt.resetAt <= now) {
+      wdLoginAttempts.delete(clientIp);
+    }
+
     const { pin } = req.body;
     if (!pin) {
       return res.status(400).json({ success: false, error: 'PIN is required' });
@@ -96,7 +110,7 @@ router.post('/login', async (req: Request, res: Response) => {
 
     const cleanPin = String(pin).trim();
 
-    // Query active PIN from DB settings (with fallback to environment default)
+    // Query active PIN from DB settings (with fallback to environment)
     let dbOfficerPin = WITHDRAWAL_ADMIN_PIN;
     try {
       const pinRes = await query(`SELECT current_pin FROM withdrawal_settings WHERE id = 'default' LIMIT 1`);
@@ -104,15 +118,22 @@ router.post('/login', async (req: Request, res: Response) => {
         dbOfficerPin = String(pinRes.rows[0].current_pin).trim();
       }
     } catch (e) {
-      // Fallback to env default
+      // Fallback to env
     }
 
-    const isWithdrawalOfficer = cleanPin === dbOfficerPin || cleanPin === WITHDRAWAL_ADMIN_PIN;
-    const isSuperAdmin = cleanPin === SUPER_ADMIN_PIN;
+    const isWithdrawalOfficer =
+      (Boolean(dbOfficerPin) && dbOfficerPin !== '5678' && cleanPin === dbOfficerPin) ||
+      (Boolean(WITHDRAWAL_ADMIN_PIN) && WITHDRAWAL_ADMIN_PIN !== '5678' && cleanPin === WITHDRAWAL_ADMIN_PIN);
+    const isSuperAdmin = Boolean(SUPER_ADMIN_PIN) && SUPER_ADMIN_PIN !== '1234' && cleanPin === SUPER_ADMIN_PIN;
 
     if (!isWithdrawalOfficer && !isSuperAdmin) {
+      const current = wdLoginAttempts.get(clientIp);
+      const nextCount = (current && current.resetAt > now ? current.count : 0) + 1;
+      wdLoginAttempts.set(clientIp, { count: nextCount, resetAt: now + 15 * 60 * 1000 });
       return res.status(401).json({ success: false, error: 'Invalid Security PIN. Access denied.' });
     }
+
+    wdLoginAttempts.delete(clientIp);
 
     const role = isSuperAdmin ? 'admin' : 'withdrawal_admin';
     const name = isSuperAdmin ? 'Super Admin' : 'Withdrawal Officer';

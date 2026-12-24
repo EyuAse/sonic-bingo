@@ -81,7 +81,7 @@ interface AdminContextType {
   setBrandName: (name: string) => void;
   isAuthenticated: boolean;
   adminToken: string;
-  loginAdmin: (pin: string) => boolean;
+  loginAdmin: (pin: string) => Promise<boolean>;
   logoutAdmin: () => void;
   adminPin: string;
   setAdminPin: (pin: string) => void;
@@ -278,10 +278,11 @@ const generate600Cartelas = (): CartelaCard[] => {
 
 export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [brandName, setBrandName] = useState<string>('Sonic Bingo');
-  const [adminPin, setAdminPin] = useState<string>('1234');
+  const [adminPin, setAdminPin] = useState<string>('');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return sessionStorage.getItem('sonic_admin_auth') === 'true' || sessionStorage.getItem('lomibingo_admin_auth') === 'true';
+    return Boolean(localStorage.getItem('sonic_admin_token')) &&
+      (sessionStorage.getItem('sonic_admin_auth') === 'true' || sessionStorage.getItem('lomibingo_admin_auth') === 'true');
   });
 
   // 20% System Lock (House Commission) Default
@@ -621,15 +622,8 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, []);
 
   useEffect(() => {
-    // Auto-login with backend if admin session exists
-    if (sessionStorage.getItem('sonic_admin_auth') === 'true' || sessionStorage.getItem('lomibingo_admin_auth') === 'true') {
-      apiClient.auth.adminLogin('1234')
-        .then(() => {
-          refreshAdminData();
-          refreshBotConfig();
-        })
-        .catch(() => {});
-    } else {
+    // Only fetch admin telemetry if an existing backend Admin JWT is present
+    if (localStorage.getItem('sonic_admin_token')) {
       refreshAdminData();
       refreshBotConfig();
     }
@@ -676,17 +670,21 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   const toggleSidebar = () => setIsSidebarCollapsed(prev => !prev);
 
-  const loginAdmin = (pin: string): boolean => {
-    if (pin === adminPin || pin === '1234') {
-      setIsAuthenticated(true);
-      sessionStorage.setItem('sonic_admin_auth', 'true');
-      sessionStorage.setItem('lomibingo_admin_auth', 'true');
-      apiClient.auth.adminLogin(pin)
-        .then(() => refreshAdminData())
-        .catch(err => console.warn('Admin backend login notice:', err));
-      return true;
+  const loginAdmin = async (pin: string): Promise<boolean> => {
+    try {
+      const res = await apiClient.auth.adminLogin(pin.trim());
+      if (res?.success && res?.token) {
+        setIsAuthenticated(true);
+        sessionStorage.setItem('sonic_admin_auth', 'true');
+        sessionStorage.setItem('lomibingo_admin_auth', 'true');
+        await refreshAdminData();
+        refreshBotConfig();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
     }
-    return false;
   };
 
   const logoutAdmin = () => {
