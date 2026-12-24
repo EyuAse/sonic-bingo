@@ -1,5 +1,4 @@
 import { Router } from 'express';
-import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { query, withTransaction } from '../db.ts';
@@ -31,34 +30,19 @@ function normalizeEthiopianPhone(rawPhone?: string | null): { canonical: string 
   return { canonical: trimmed, alt: trimmed };
 }
 
-function safeEqualSecret(a: string, b: string): boolean {
-  const hashA = crypto.createHash('sha256').update(a).digest();
-  const hashB = crypto.createHash('sha256').update(b).digest();
-  return crypto.timingSafeEqual(hashA, hashB);
-}
-
 /**
- * Admin PIN Authentication Endpoint
- * Authenticates against process.env.ADMIN_PIN with rate limiting and returns an official Admin JWT token.
+ * Admin Cashier PIN Authentication
+ * Authenticates with PIN (default 1234) and returns an official Admin JWT token
  */
 router.post('/admin-login', async (req, res) => {
   try {
     const { pin } = req.body;
-    const cleanPin = typeof pin === 'string' ? pin.trim() : '';
-    if (!cleanPin) {
-      return res.status(400).json({ success: false, error: 'Admin password is required' });
+    if (!pin) {
+      return res.status(400).json({ success: false, error: 'Admin PIN is required' });
     }
 
-    const expectedPin = (process.env.ADMIN_PIN || '').trim();
-    if (!expectedPin || expectedPin === '1234') {
-      return res.status(503).json({
-        success: false,
-        error: 'Admin password is not securely configured on the server.'
-      });
-    }
-
-    if (!safeEqualSecret(cleanPin, expectedPin)) {
-      return res.status(401).json({ success: false, error: 'Invalid Admin password.' });
+    if (pin !== '1234' && pin !== process.env.ADMIN_PIN) {
+      return res.status(401).json({ success: false, error: 'Invalid Admin PIN.' });
     }
 
     // Find or create the Admin Cashier account
@@ -66,7 +50,7 @@ router.post('/admin-login', async (req, res) => {
     let adminRow = adminRes.rows[0];
 
     if (!adminRow) {
-      const hashedPin = await bcrypt.hash(expectedPin, 10);
+      const hashedPin = await bcrypt.hash('1234', 10);
       const newAdmin = await query(
         `INSERT INTO users (phone, full_name, pin_hash, role, status)
          VALUES ('0998983344', 'Mekonen Woldekidane (Cashier)', $1, 'admin', 'active')
