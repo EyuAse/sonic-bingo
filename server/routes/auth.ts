@@ -31,8 +31,6 @@ function normalizeEthiopianPhone(rawPhone?: string | null): { canonical: string 
   return { canonical: trimmed, alt: trimmed };
 }
 
-const adminLoginAttempts = new Map<string, { count: number; resetAt: number }>();
-
 function safeEqualSecret(a: string, b: string): boolean {
   const hashA = crypto.createHash('sha256').update(a).digest();
   const hashB = crypto.createHash('sha256').update(b).digest();
@@ -45,19 +43,6 @@ function safeEqualSecret(a: string, b: string): boolean {
  */
 router.post('/admin-login', async (req, res) => {
   try {
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-    const attempt = adminLoginAttempts.get(clientIp);
-    if (attempt && attempt.resetAt > now && attempt.count >= 5) {
-      return res.status(429).json({
-        success: false,
-        error: 'Too many failed Admin login attempts. Please wait 15 minutes and try again.'
-      });
-    }
-    if (attempt && attempt.resetAt <= now) {
-      adminLoginAttempts.delete(clientIp);
-    }
-
     const { pin } = req.body;
     const cleanPin = typeof pin === 'string' ? pin.trim() : '';
     if (!cleanPin) {
@@ -73,13 +58,8 @@ router.post('/admin-login', async (req, res) => {
     }
 
     if (!safeEqualSecret(cleanPin, expectedPin)) {
-      const current = adminLoginAttempts.get(clientIp);
-      const nextCount = (current && current.resetAt > now ? current.count : 0) + 1;
-      adminLoginAttempts.set(clientIp, { count: nextCount, resetAt: now + 15 * 60 * 1000 });
       return res.status(401).json({ success: false, error: 'Invalid Admin password.' });
     }
-
-    adminLoginAttempts.delete(clientIp);
 
     // Find or create the Admin Cashier account
     let adminRes = await query(`SELECT * FROM users WHERE role = 'admin' LIMIT 1`);
