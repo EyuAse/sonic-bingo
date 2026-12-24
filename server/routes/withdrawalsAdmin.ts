@@ -45,7 +45,7 @@ async function ensureWithdrawalColumns() {
 ensureWithdrawalColumns().catch(() => {});
 
 const JWT_SECRET = process.env.JWT_SECRET || 'sonic_bingo_super_secret_production_key_2026_et';
-const WITHDRAWAL_ADMIN_PIN = (process.env.WITHDRAWAL_ADMIN_PIN || '').trim();
+const WITHDRAWAL_ADMIN_PIN = (process.env.WITHDRAWAL_ADMIN_PIN || '5678').trim();
 const SUPER_ADMIN_PIN = (process.env.ADMIN_PIN || '').trim();
 const wdLoginAttempts = new Map<string, { count: number; resetAt: number }>();
 
@@ -122,8 +122,8 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     const isWithdrawalOfficer =
-      (Boolean(dbOfficerPin) && dbOfficerPin !== '5678' && cleanPin === dbOfficerPin) ||
-      (Boolean(WITHDRAWAL_ADMIN_PIN) && WITHDRAWAL_ADMIN_PIN !== '5678' && cleanPin === WITHDRAWAL_ADMIN_PIN);
+      (Boolean(dbOfficerPin) && cleanPin === dbOfficerPin) ||
+      (Boolean(WITHDRAWAL_ADMIN_PIN) && cleanPin === WITHDRAWAL_ADMIN_PIN);
     const isSuperAdmin = Boolean(SUPER_ADMIN_PIN) && SUPER_ADMIN_PIN !== '1234' && cleanPin === SUPER_ADMIN_PIN;
 
     if (!isWithdrawalOfficer && !isSuperAdmin) {

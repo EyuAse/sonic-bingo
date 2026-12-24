@@ -281,8 +281,7 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [adminPin, setAdminPin] = useState<string>('');
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem('sonic_admin_token')) &&
-      (sessionStorage.getItem('sonic_admin_auth') === 'true' || sessionStorage.getItem('lomibingo_admin_auth') === 'true');
+    return Boolean(localStorage.getItem('sonic_admin_token'));
   });
 
   // 20% System Lock (House Commission) Default
@@ -871,7 +870,7 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         brandName,
         setBrandName,
         isAuthenticated,
-        adminToken: (typeof window !== 'undefined' ? localStorage.getItem('sonic_admin_token') : null) || '1234',
+        adminToken: (typeof window !== 'undefined' ? localStorage.getItem('sonic_admin_token') : null) || '',
         loginAdmin,
         logoutAdmin,
         adminPin,
