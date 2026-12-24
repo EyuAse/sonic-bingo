@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { query, withTransaction } from '../db.ts';
@@ -30,8 +31,6 @@ function normalizeEthiopianPhone(rawPhone?: string | null): { canonical: string 
   return { canonical: trimmed, alt: trimmed };
 }
 
-/**
- * Admin Cashier PIN Authentication
 const adminLoginAttempts = new Map<string, { count: number; resetAt: number }>();
 
 function safeEqualSecret(a: string, b: string): boolean {
