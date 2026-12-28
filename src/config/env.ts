@@ -6,6 +6,11 @@
 
 export const LIVE_BACKEND_ORIGIN = 'https://sonic-bingo.onrender.com';
 
+const RETIRED_BACKEND_HOSTS = [
+  'sonic-bingo-enod.onrender.com',
+  'sonic-bingo-ut9y.onrender.com',
+];
+
 /**
  * Returns the authoritative backend origin for Socket.IO and REST API calls.
  */
@@ -35,9 +40,14 @@ export const getBackendOrigin = (): string => {
     return window.location.origin;
   }
 
-  // Allow explicit override via environment variable if defined
+  // Allow explicit override via environment variable if defined (ignoring retired Render hosts)
   const envUrl = (import.meta as any).env?.VITE_BACKEND_URL;
-  if (envUrl && typeof envUrl === 'string' && envUrl.startsWith('http')) {
+  if (
+    envUrl &&
+    typeof envUrl === 'string' &&
+    envUrl.startsWith('http') &&
+    !RETIRED_BACKEND_HOSTS.some(host => envUrl.includes(host))
+  ) {
     return envUrl.replace(/\/+$/, '');
   }
 

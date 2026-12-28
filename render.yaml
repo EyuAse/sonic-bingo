@@ -4,7 +4,7 @@ services:
     runtime: node
     plan: free
     region: ohio
-    buildCommand: npm install && npm run build && npx wrangler deploy
+    buildCommand: npm install && npm run build
     startCommand: npm start
     envVars:
       - key: CLOUDFLARE_API_TOKEN
