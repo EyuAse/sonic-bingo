@@ -11,6 +11,7 @@ export const CartelaPickerModal: React.FC = () => {
   const {
     isCartelaPickerOpen,
     closeCartelaPicker,
+    clearDraftSelections,
     selectedCartelaIds,
     toggleCartelaSelection,
     occupiedCartelaIds,
@@ -52,8 +53,14 @@ export const CartelaPickerModal: React.FC = () => {
     ? `${betAmount} ETB · ⏳`
     : `${betAmount} ETB · ⏱ ${lobbyCountdown}s`;
 
+  const handleExitToGames = () => {
+    closeCartelaPicker();
+    clearDraftSelections();
+    switchPage('games');
+  };
+
   return (
-    <div className="cartela-picker-overlay" onClick={closeCartelaPicker}>
+    <div className="cartela-picker-overlay" onClick={handleExitToGames}>
       <div className="cartela-picker-modal-card brand-theme" onClick={e => e.stopPropagation()}>
 
         {/* ── Top Bar (Matches Screenshot: Boards: N/4 | Balance | 10 ETB · ⏱ | Close ✕) ── */}
@@ -83,9 +90,9 @@ export const CartelaPickerModal: React.FC = () => {
           <button
             type="button"
             className="btn-afro-modal-close"
-            onClick={closeCartelaPicker}
-            aria-label="Close Cartela Picker"
-            title={lang === 'am' ? 'ዝጋ' : 'Close'}
+            onClick={handleExitToGames}
+            aria-label="Exit to Games"
+            title={lang === 'am' ? 'ውጣ (ወደ ጨዋታዎች)' : 'Exit to Games'}
           >
             <i className="fa-solid fa-xmark"></i>
           </button>

@@ -94,6 +94,7 @@ interface BingoContextType {
   isCartelaPickerOpen: boolean;
   openCartelaPicker: () => void;
   closeCartelaPicker: () => void;
+  clearDraftSelections: () => void;
   chooseCartelaId: (slotIdx: number, newId: number) => void;
   toggleCartelaSelection: (cartelaId: number) => void;
 
@@ -744,6 +745,17 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       window.clearTimeout(pendingWinModalTimerRef.current);
       pendingWinModalTimerRef.current = null;
     }
+  }, []);
+
+  const clearDraftSelections = useCallback(() => {
+    if (hasTicketRef.current || hasPreBoughtNextRef.current) return;
+    setSelectedCartelaIds([]);
+    selectedCartelaIdsRef.current = [];
+    setCardQuantityState(1);
+    setCartela1Data([]);
+    setCartela2Data([]);
+    setCartela3Data([]);
+    setCartela4Data([]);
   }, []);
 
   const scheduleWinModalReveal = useCallback((isRealUserWin: boolean, immediate: boolean = false) => {
@@ -2326,7 +2338,10 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   // 1. Auto-open Cartela Selection screen when entering 'lobby' (or right after a game ends)
   useEffect(() => {
-    if (currentPage !== 'bingo') return;
+    if (currentPage !== 'bingo') {
+      lastAutoOpenedLobbyRoundRef.current = '';
+      return;
+    }
     if (roundPhase !== 'lobby') return;
     if (hasTicket || hasPreBoughtNext) return;
     const roundKey = `${betAmount}:${roundNumber}`;
@@ -2384,6 +2399,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         isCartelaPickerOpen,
         openCartelaPicker,
         closeCartelaPicker,
+        clearDraftSelections,
         chooseCartelaId,
         toggleCartelaSelection,
         occupiedCartelaIds,
