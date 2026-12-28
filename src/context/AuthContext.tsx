@@ -38,6 +38,14 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const { lang } = useLanguage();
+  const clearExplicitLogoutFlags = (tgId?: number | string | null) => {
+    if (typeof window === 'undefined') return;
+    localStorage.removeItem('sonic_explicit_logout');
+    if (tgId !== undefined && tgId !== null && String(tgId).trim() !== '') {
+      localStorage.removeItem(`sonic_explicit_logout_${tgId}`);
+    }
+  };
+
   const [user, setUser] = useState<User | null>(() => {
     if (typeof window === 'undefined') return null;
     try {
@@ -46,20 +54,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const parsed = JSON.parse(stored);
       if (!parsed || !parsed.id) return null;
 
-      // Check explicit logout
-      if (parsed.telegramId && localStorage.getItem(`sonic_explicit_logout_${parsed.telegramId}`) === 'true') {
-        return null;
-      }
-      if (localStorage.getItem('sonic_explicit_logout') === 'true') {
-        return null;
-      }
-
-      // Check if inside Telegram with a different account
+      // Inside Telegram Mini App: isolate multi-account changes, never discard cached session on stale logout flag
       const tgUser = (window as any)?.Telegram?.WebApp?.initDataUnsafe?.user;
       if (tgUser && tgUser.id && parsed.telegramId) {
         if (String(parsed.telegramId) !== String(tgUser.id)) {
           return null; // Different Telegram account on same phone
         }
+        return parsed;
+      }
+
+      // Check explicit logout only for plain web sessions
+      if (parsed.telegramId && localStorage.getItem(`sonic_explicit_logout_${parsed.telegramId}`) === 'true') {
+        return null;
+      }
+      if (localStorage.getItem('sonic_explicit_logout') === 'true') {
+        return null;
       }
 
       return parsed;
@@ -74,6 +83,13 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const stored = localStorage.getItem('sonic_user');
       if (!stored) return null;
       const parsed = JSON.parse(stored);
+      const tgUser = (window as any)?.Telegram?.WebApp?.initDataUnsafe?.user;
+      if (tgUser && tgUser.id && parsed?.telegramId) {
+        if (String(parsed.telegramId) !== String(tgUser.id)) {
+          return null;
+        }
+        return localStorage.getItem('sonic_auth_token');
+      }
       if (parsed?.telegramId && localStorage.getItem(`sonic_explicit_logout_${parsed.telegramId}`) === 'true') {
         return null;
       }
@@ -93,14 +109,17 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       const storedToken = localStorage.getItem('sonic_auth_token');
       if (stored && storedToken) {
         const parsed = JSON.parse(stored);
+        const tgUser = (window as any)?.Telegram?.WebApp?.initDataUnsafe?.user;
+        if (tgUser && tgUser.id && parsed?.telegramId) {
+          if (String(parsed.telegramId) !== String(tgUser.id)) {
+            return true;
+          }
+          return false; // Valid Telegram session exists — instant frame-1 auth
+        }
         if (parsed?.telegramId && localStorage.getItem(`sonic_explicit_logout_${parsed.telegramId}`) === 'true') {
           return true;
         }
         if (localStorage.getItem('sonic_explicit_logout') === 'true') {
-          return true;
-        }
-        const tgUser = (window as any)?.Telegram?.WebApp?.initDataUnsafe?.user;
-        if (tgUser && tgUser.id && parsed?.telegramId && String(parsed.telegramId) !== String(tgUser.id)) {
           return true;
         }
         return false; // Valid cached session exists — instant frame-1 auth
@@ -375,7 +394,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           sessionStorage.setItem('sonic_pending_referral', startParam);
         }
 
-        const tgUser = await telegramService.waitForTelegramUser(350);
+        const tgUser = await telegramService.waitForTelegramUser(800);
 
         // Check if phone or tg_id is passed via query params from bot launcher
         let phoneFromUrl: string | undefined = undefined;
@@ -415,16 +434,26 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           }
         }
 
-        const isExplicitlyLoggedOut =
-          typeof window !== 'undefined' && effectiveTgUser?.id
-            ? localStorage.getItem(`sonic_explicit_logout_${effectiveTgUser.id}`) === 'true'
-            : (typeof window !== 'undefined' && localStorage.getItem('sonic_explicit_logout') === 'true');
+        // Auto-authenticate on Telegram Mini App launch (clears any stale explicit-logout flags so returning users enter directly)
+        if (effectiveTgUser || phoneFromUrl) {
+          clearExplicitLogoutFlags(effectiveTgUser?.id);
+          const pendingRef = (typeof window !== 'undefined' ? sessionStorage.getItem('sonic_pending_referral') : null) || startParam || undefined;
+          let apiResult: any = null;
+          let lastAuthErr: any = null;
 
-        // Auto-authenticate: loginWithTelegram handles both login + registration (Telegram or Bot-verified Phone)
-        if (!isExplicitlyLoggedOut && (effectiveTgUser || phoneFromUrl)) {
-          try {
-            const pendingRef = (typeof window !== 'undefined' ? sessionStorage.getItem('sonic_pending_referral') : null) || startParam || undefined;
-            const apiResult = await apiClient.auth.loginWithTelegram(effectiveTgUser || undefined, phoneFromUrl, pendingRef);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              apiResult = await apiClient.auth.loginWithTelegram(effectiveTgUser || undefined, phoneFromUrl, pendingRef);
+              break;
+            } catch (err) {
+              lastAuthErr = err;
+              if (attempt === 0) {
+                await new Promise(resolve => setTimeout(resolve, 500));
+              }
+            }
+          }
+
+          if (apiResult) {
             const rawPhone = apiResult.user.phone || phoneFromUrl || '';
             const isRealServerPhone =
               rawPhone &&
@@ -476,21 +505,21 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
               window.dispatchEvent(new CustomEvent('lb_wallet_updated', { detail: apiResult.wallet }));
             }
             return;
-          } catch (err) {
-            console.warn('⚠️ Server auth check notice:', (err as any)?.message || err);
-            // Fall back to existing cached session on any network/server glitch so existing user is never kicked to sign-up
-            const cachedUser = localStorage.getItem('sonic_user');
-            const cachedToken = localStorage.getItem('sonic_auth_token');
-            if (cachedUser && cachedToken) {
-              try {
-                const parsed = JSON.parse(cachedUser);
-                if (parsed && parsed.id) {
-                  setUser(parsed);
-                  setToken(cachedToken);
-                  return; // Silently use cached session — user sees their real balance & game
-                }
-              } catch {}
-            }
+          }
+
+          console.warn('⚠️ Server auth check notice:', lastAuthErr?.message || lastAuthErr);
+          // Fall back to existing cached session on any network/server glitch so existing user is never kicked to sign-up
+          const cachedUser = localStorage.getItem('sonic_user');
+          const cachedToken = localStorage.getItem('sonic_auth_token');
+          if (cachedUser && cachedToken) {
+            try {
+              const parsed = JSON.parse(cachedUser);
+              if (parsed && parsed.id) {
+                setUser(parsed);
+                setToken(cachedToken);
+                return; // Silently use cached session — user sees their real balance & game
+              }
+            } catch {}
           }
         }
 
@@ -586,7 +615,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
           fullName: payload.fullName,
           referralCode: payload.referralCode || (typeof window !== 'undefined' ? sessionStorage.getItem('sonic_pending_referral') || undefined : undefined)
         });
-        localStorage.removeItem('sonic_explicit_logout');
+        clearExplicitLogoutFlags(apiRes.user?.telegramId);
         const u = apiRes.user;
         const mappedUser: User = {
           id: u.id,
@@ -613,7 +642,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
       } catch (backendErr) {
         console.warn('Backend register notice, using local service:', backendErr);
         const result = await authService.register(payload);
-        localStorage.removeItem('sonic_explicit_logout');
+        clearExplicitLogoutFlags(result.user?.telegramId);
         setUser(result.user);
         setToken(result.token);
         return result.user;
@@ -627,7 +656,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     setIsLoading(true);
     try {
       const apiResult = await apiClient.auth.loginWithPin(payload.phone, payload.pin);
-      localStorage.removeItem('sonic_explicit_logout');
+      clearExplicitLogoutFlags(apiResult.user?.telegramId);
       const u = apiResult.user;
       const mappedUser: User = {
         id: u.id,
@@ -691,7 +720,7 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     try {
       const refCode = referralCode || (typeof window !== 'undefined' ? sessionStorage.getItem('sonic_pending_referral') || undefined : undefined);
       const apiResult = await apiClient.auth.loginWithTelegram(tgUser || undefined, customPhone, refCode);
-      localStorage.removeItem('sonic_explicit_logout');
+      clearExplicitLogoutFlags(apiResult.user?.telegramId || tgUser?.id);
 
       const rawPhone = customPhone || apiResult.user.phone || '';
       const isRealPhoneProvided = !!rawPhone && rawPhone.length >= 9;

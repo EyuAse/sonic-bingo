@@ -2198,29 +2198,18 @@ class BingoGameEngine {
       }
     }
 
-    // Step A: For each competing card, add numbers from a competing line to lock them at "1 TO GO! 🔥"
-    for (const otherCard of otherCards) {
-      const compPattern = winningPatternsIndices[Math.floor(Math.random() * winningPatternsIndices.length)];
-      const lineNums = compPattern
-        .map(idx => otherCard[idx]?.val)
-        .filter((v): v is number => typeof v === 'number');
-
-      for (const num of lineNums) {
-        if (S.length >= finishIndex - 3) break;
-        if (isSafeToAdd(num)) {
-          S.push(num);
-          sSet.add(num);
-        }
-      }
-
-      // Also add 3 to 4 numbers from other cells of this card for natural card distribution
+    // Step A: Light organic dispersion across competing cards (max 2 random hits on up to 3 cards)
+    // Avoids over-packing losing cards into artificial multi-line "1 TO GO" traps.
+    const dispersionPool = [...otherCards].sort(() => Math.random() - 0.5).slice(0, 3);
+    for (const otherCard of dispersionPool) {
       const otherCardNums = otherCard
         .map(c => c.val)
-        .filter((v): v is number => typeof v === 'number' && !lineNums.includes(v))
-        .sort(() => Math.random() - 0.5);
+        .filter((v): v is number => typeof v === 'number' && !sSet.has(v) && v !== finalBall)
+        .sort(() => Math.random() - 0.5)
+        .slice(0, 2);
 
       for (const num of otherCardNums) {
-        if (S.length >= finishIndex) break;
+        if (S.length >= finishIndex - 4) break;
         if (isSafeToAdd(num)) {
           S.push(num);
           sSet.add(num);

@@ -13,6 +13,7 @@ import { socketService } from '../services/socketService.ts';
 import { telegramService } from '../services/telegramService.ts';
 import { apiClient } from '../services/apiClient.ts';
 import { getApiBase } from '../config/env.ts';
+import { checkCartelaBudget } from '../../shared/cartelaBudget.ts';
 import { useWallet } from './WalletContext.tsx';
 import { useAuth } from './AuthContext.tsx';
 import { useApp } from './AppContext.tsx';
@@ -522,7 +523,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             setHasPreBoughtNext(false);
             try {
               localStorage.removeItem('betika_bingo_active_ticket');
-            } catch {}
+            } catch { }
             refreshBalanceRef.current();
           }
         } catch (err) {
@@ -616,6 +617,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   // Auto-daub helper when a number is called
   const applyDrawnNumber = useCallback((num: number, col: string) => {
     if (typeof num !== 'number' || !Number.isInteger(num) || num < 1 || num > 75) return;
+    lastBallCalledAtRef.current = Date.now();
     const safeCol = col || (num <= 15 ? 'B' : num <= 30 ? 'I' : num <= 45 ? 'N' : num <= 60 ? 'G' : 'O');
     setCurrentCall(prev => {
       if (prev && prev.num !== num) {
@@ -627,7 +629,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setTimeout(() => setSpherePop(false), 300);
 
     // Voice-Only: Real human recorded voice announcement (zero synthetic pops/chimes)
-    soundEngine.speakBall(col, num).catch(() => {});
+    soundEngine.speakBall(col, num).catch(() => { });
     setCalledNumbers(prev => (prev.includes(num) ? prev : [...prev, num]));
 
     const daubCard = (prev: BingoCell[]) => {
@@ -731,6 +733,69 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   cartela3DataRef.current = cartela3Data;
   const cartela4DataRef = useRef<BingoCell[]>([]);
   cartela4DataRef.current = cartela4Data;
+
+  const lastBallCalledAtRef = useRef<number>(0);
+  const pendingWinModalTimerRef = useRef<number | null>(null);
+  const pendingWinRevealSeqRef = useRef<number>(0);
+
+  const clearPendingWinReveal = useCallback(() => {
+    pendingWinRevealSeqRef.current += 1;
+    if (pendingWinModalTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(pendingWinModalTimerRef.current);
+      pendingWinModalTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleWinModalReveal = useCallback((isRealUserWin: boolean, immediate: boolean = false) => {
+    const revealNow = () => {
+      setShowWinModal(true);
+      if (isRealUserWin) {
+        soundEngine.playWinFanfare();
+      } else {
+        soundEngine.playPop();
+      }
+    };
+
+    if (immediate || lastLiveWinRoundRef.current === roundNumberRef.current) {
+      clearPendingWinReveal();
+      revealNow();
+      return;
+    }
+
+    const elapsedSinceLastBall = lastBallCalledAtRef.current > 0 ? Date.now() - lastBallCalledAtRef.current : Infinity;
+    if (elapsedSinceLastBall > 2400) {
+      clearPendingWinReveal();
+      revealNow();
+      return;
+    }
+
+    const seq = ++pendingWinRevealSeqRef.current;
+    if (pendingWinModalTimerRef.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(pendingWinModalTimerRef.current);
+      pendingWinModalTimerRef.current = null;
+    }
+
+    const muted = soundEngine.isSpeechMuted();
+    const minVisualBeatMs = muted ? 650 : 1400;
+    const remainingMinBeat = Math.max(0, minVisualBeatMs - elapsedSinceLastBall);
+
+    const waitSpeech = muted
+      ? Promise.resolve()
+      : soundEngine.waitForCurrentBallSpeech(2200);
+    const waitMinBeat = new Promise<void>(resolve => {
+      if (typeof window !== 'undefined') {
+        pendingWinModalTimerRef.current = window.setTimeout(resolve, remainingMinBeat);
+      } else {
+        resolve();
+      }
+    });
+
+    Promise.all([waitSpeech, waitMinBeat]).then(() => {
+      if (pendingWinRevealSeqRef.current !== seq) return;
+      pendingWinModalTimerRef.current = null;
+      revealNow();
+    });
+  }, [clearPendingWinReveal]);
 
   // Storage key and in-memory set for user-marked cell indices in manual mode
   const ACTIVE_MANUAL_MARKS_KEY = 'betika_bingo_manual_marks';
@@ -842,7 +907,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           if (typeof saved.isAutoPlay === 'boolean') {
             setAutoPlay(saved.isAutoPlay);
             autoPlayRef.current = saved.isAutoPlay;
-            try { localStorage.setItem(AUTOPLAY_STORAGE_KEY, String(saved.isAutoPlay)); } catch {}
+            try { localStorage.setItem(AUTOPLAY_STORAGE_KEY, String(saved.isAutoPlay)); } catch { }
           }
           if (Array.isArray(saved.selectedCartelaIds) && saved.selectedCartelaIds.length > 0) {
             setSelectedCartelaIds([
@@ -922,6 +987,8 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       if (state.phase) {
         setRoundPhase(prev => {
           if (prev !== 'lobby' && state.phase === 'lobby') {
+            clearPendingWinReveal();
+            lastBallCalledAtRef.current = 0;
             winModalDismissedForRoundRef.current = null;
             activeWinModalRoundRef.current = null;
             setShowWinModal(false);
@@ -936,7 +1003,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             setCartela2Data([]);
             setCartela3Data([]);
             setCartela4Data([]);
-            try { localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY); } catch {}
+            try { localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY); } catch { }
           } else if (state.phase === 'playing') {
             setGameActive(true);
           }
@@ -1007,7 +1074,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         if (tickets[0]?.isAutoPlay === false && autoPlayRef.current !== false) {
           setAutoPlay(false);
           autoPlayRef.current = false;
-          try { localStorage.setItem(AUTOPLAY_STORAGE_KEY, 'false'); } catch {}
+          try { localStorage.setItem(AUTOPLAY_STORAGE_KEY, 'false'); } catch { }
         } else if (!autoPlayRef.current && tickets[0]?.isAutoPlay === true && userRef.current?.id) {
           socketService.updatePlayerMode(roomId, userRef.current.id, false);
         }
@@ -1039,38 +1106,38 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           isClaimingRef.current = false;
           setClaimInProgress(false);
           const currentUser = userRef.current;
-        const isRealUserWin = 
-          Boolean(currentUser?.id && Array.isArray(state.winResult.winnerUserIds) && state.winResult.winnerUserIds.includes(currentUser.id)) ||
-          Boolean(currentUser?.id && state.winResult.winnerId && state.winResult.winnerId.includes(currentUser.id)) || 
-          Boolean(currentUser?.fullName && state.winResult.winnerNames && state.winResult.winnerNames.includes(currentUser.fullName));
+          const isRealUserWin =
+            Boolean(currentUser?.id && Array.isArray(state.winResult.winnerUserIds) && state.winResult.winnerUserIds.includes(currentUser.id)) ||
+            Boolean(currentUser?.id && state.winResult.winnerId && state.winResult.winnerId.includes(currentUser.id)) ||
+            Boolean(currentUser?.fullName && state.winResult.winnerNames && state.winResult.winnerNames.includes(currentUser.fullName));
 
-        if (isRealUserWin) {
-          lastLiveWinRoundRef.current = state.roundNumber || roundNumberRef.current;
-        }
+          if (isRealUserWin) {
+            lastLiveWinRoundRef.current = state.roundNumber || roundNumberRef.current;
+          }
 
-        const winType = state.winResult.isSplit
-          ? (isRealUserWin ? 'user_split' : 'opponent_win')
-          : (isRealUserWin ? 'user_solo' : 'opponent_win');
+          const winType = state.winResult.isSplit
+            ? (isRealUserWin ? 'user_split' : 'opponent_win')
+            : (isRealUserWin ? 'user_solo' : 'opponent_win');
 
-        const payout = isRealUserWin ? (state.winResult.sharePerWinner || state.winResult.userShare || 0) : 0;
-        const displayPayout = typeof state.winResult.winnerPayout === 'number'
-          ? state.winResult.winnerPayout
-          : (state.winResult.sharePerWinner || state.winResult.totalPot || 50);
+          const payout = isRealUserWin ? (state.winResult.sharePerWinner || state.winResult.userShare || 0) : 0;
+          const displayPayout = typeof state.winResult.winnerPayout === 'number'
+            ? state.winResult.winnerPayout
+            : (state.winResult.sharePerWinner || state.winResult.totalPot || 50);
 
-        setWinResult({
-          winType,
-          winningCartelaNumber: Number(state.winResult.winningCartelaNumber || state.winResult.winningCartelas?.[0] || 1) || 1,
-          winningLine: Array.isArray(state.winResult.winningIndices) ? state.winResult.winningIndices : [],
-          winnerName: typeof state.winResult.winnerName === 'string' ? state.winResult.winnerName : (Array.isArray(state.winResult.winnerNames) ? String(state.winResult.winnerNames[0] || 'Winner') : 'Winner'),
-          coWinners: Array.isArray(state.winResult.coWinners) ? state.winResult.coWinners : (Array.isArray(state.winResult.winnerNames) ? state.winResult.winnerNames : []),
-          totalPot: Number(state.winResult.totalPot || displayPayout) || 0,
-          userShare: Number(payout) || 0,
-          winnerPayout: Number(displayPayout) || 0,
-          stakeAmount: Number(state.winResult.stakeAmount) || 10,
-          houseFee: Number(state.winResult.houseFee) || 0,
-          netPrizePot: Number(state.winResult.netPrizePot || displayPayout) || 0
-        });
-        setShowWinModal(true);
+          setWinResult({
+            winType,
+            winningCartelaNumber: Number(state.winResult.winningCartelaNumber || state.winResult.winningCartelas?.[0] || 1) || 1,
+            winningLine: Array.isArray(state.winResult.winningIndices) ? state.winResult.winningIndices : [],
+            winnerName: typeof state.winResult.winnerName === 'string' ? state.winResult.winnerName : (Array.isArray(state.winResult.winnerNames) ? String(state.winResult.winnerNames[0] || 'Winner') : 'Winner'),
+            coWinners: Array.isArray(state.winResult.coWinners) ? state.winResult.coWinners : (Array.isArray(state.winResult.winnerNames) ? state.winResult.winnerNames : []),
+            totalPot: Number(state.winResult.totalPot || displayPayout) || 0,
+            userShare: Number(payout) || 0,
+            winnerPayout: Number(displayPayout) || 0,
+            stakeAmount: Number(state.winResult.stakeAmount) || 10,
+            houseFee: Number(state.winResult.houseFee) || 0,
+            netPrizePot: Number(state.winResult.netPrizePot || displayPayout) || 0
+          });
+          scheduleWinModalReveal(isRealUserWin);
         }
       }
     });
@@ -1078,8 +1145,10 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     // 2. Ball Called
     const unsubBallCalled = socketService.onBallCalled((data: any) => {
       if (data.roomId && data.roomId !== roomId) return;
-      // Staggered Audio Isolation: Suppress ball audio & speech if this room is in winner phase
-      if (roundPhaseRef.current === 'winner') return;
+      const incomingNum = data.currentCall?.num;
+      const isFreshNewBall = typeof incomingNum === 'number' && incomingNum >= 1 && incomingNum <= 75 && !calledNumbersRef.current.includes(incomingNum);
+      // Suppress stale duplicate ball broadcasts in winner phase, but never drop a brand-new final ball arriving right around round_winner
+      if (roundPhaseRef.current === 'winner' && !isFreshNewBall) return;
 
       lastBallTimeRef.current = Date.now();
       if (data.currentCall && typeof data.currentCall.num === 'number' && data.currentCall.num >= 1 && data.currentCall.num <= 75) {
@@ -1093,6 +1162,8 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     // 3. Round Started
     const unsubRoundStarted = socketService.onRoundStarted((data: any) => {
       if (data.roomId && data.roomId !== roomId) return;
+      clearPendingWinReveal();
+      lastBallCalledAtRef.current = 0;
       lastBallTimeRef.current = Date.now();
       if (typeof data.roundNumber === 'number') {
         setRoundNumber(data.roundNumber);
@@ -1174,9 +1245,9 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         setCartela4Data([]);
       }
       const currentUser = userRef.current;
-      const isRealUserWin = 
+      const isRealUserWin =
         Boolean(currentUser?.id && Array.isArray(winData.winnerUserIds) && winData.winnerUserIds.includes(currentUser.id)) ||
-        Boolean(currentUser?.id && winData.winnerId && winData.winnerId.includes(currentUser.id)) || 
+        Boolean(currentUser?.id && winData.winnerId && winData.winnerId.includes(currentUser.id)) ||
         Boolean(currentUser?.fullName && winData.winnerNames && winData.winnerNames.includes(currentUser.fullName)) ||
         Boolean(currentUser?.id && winData.winnerId === currentUser.id);
 
@@ -1202,17 +1273,14 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         houseFee: Number(winData.houseFee) || 0,
         netPrizePot: Number(winData.netPrizePot || displayPayout) || 0
       });
-      setShowWinModal(true);
+      scheduleWinModalReveal(isRealUserWin);
 
       if (isRealUserWin) {
-        soundEngine.playWinFanfare();
         addBalanceRef.current(payout);
-      } else {
-        soundEngine.playPop();
       }
       try {
         localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY);
-      } catch {}
+      } catch { }
       refreshBalanceRef.current();
     });
 
@@ -1344,6 +1412,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     refreshJackpotPool(roomId);
 
     return () => {
+      clearPendingWinReveal();
       socketService.leaveRoom(roomId);
       unsubRoomState();
       unsubBallCalled();
@@ -1420,7 +1489,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
           setCartela2Data([]);
           setCartela3Data([]);
           setCartela4Data([]);
-          try { localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY); } catch {}
+          try { localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY); } catch { }
         } else if (data.phase === 'playing') {
           setGameActive(true);
           const hasServerTicket = Array.isArray(data.userTickets) && data.userTickets.length > 0;
@@ -1507,7 +1576,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       if (tickets[0]?.isAutoPlay === false && autoPlayRef.current !== false) {
         setAutoPlay(false);
         autoPlayRef.current = false;
-        try { localStorage.setItem(AUTOPLAY_STORAGE_KEY, 'false'); } catch {}
+        try { localStorage.setItem(AUTOPLAY_STORAGE_KEY, 'false'); } catch { }
       } else if (!autoPlayRef.current && tickets[0]?.isAutoPlay === true && userRef.current?.id) {
         const activeRoom = data.roomId || getActiveRoomId();
         socketService.updatePlayerMode(activeRoom, userRef.current.id, false);
@@ -1526,9 +1595,9 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     if (data.winResult && !showWinModal && winModalDismissedForRoundRef.current !== data.roundNumber) {
       const currentUser = userRef.current;
-      const isRealUserWin = 
+      const isRealUserWin =
         Boolean(currentUser?.id && Array.isArray(data.winResult.winnerUserIds) && data.winResult.winnerUserIds.includes(currentUser.id)) ||
-        Boolean(currentUser?.id && data.winResult.winnerId && data.winResult.winnerId.includes(currentUser.id)) || 
+        Boolean(currentUser?.id && data.winResult.winnerId && data.winResult.winnerId.includes(currentUser.id)) ||
         Boolean(currentUser?.fullName && data.winResult.winnerNames && data.winResult.winnerNames.includes(currentUser.fullName));
 
       if (isRealUserWin) {
@@ -1713,19 +1782,41 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       return;
     }
 
+    const currentIds = selectedCartelaIdsRef.current;
+    const exists = currentIds.includes(cartelaId);
+
+    if (!exists) {
+      if (currentIds.length >= 4) {
+        showToast(
+          lang === 'am'
+            ? '⚠️ ከ 4 በላይ ካርቴላ መምረጥ አይቻልም! ለመቀየር የተመረጠውን ይንኩ።'
+            : '⚠️ Maximum 4 cartelas allowed! Tap a selected number to remove it.'
+        );
+        return;
+      }
+
+      const nextCount = currentIds.length + 1;
+      const availableFunds = (balance || 0) + (bonus || 0);
+      const budget = checkCartelaBudget(nextCount, betAmount, availableFunds);
+      if (!budget.allowed) {
+        showToast(
+          lang === 'am'
+            ? `⚠️ በቂ ቀሪ ሂሳብ የለም! ${nextCount} ካርቴላ ${budget.requiredAmount} ብር ይፈልጋል (ያለዎት: ${budget.availableAmount.toFixed(2)} ብር)።`
+            : `⚠️ Insufficient balance! ${nextCount} card${nextCount > 1 ? 's' : ''} require ${budget.requiredAmount} ETB (Available: ${budget.availableAmount.toFixed(2)} ETB).`
+        );
+        return;
+      }
+    }
+
     setSelectedCartelaIds(prev => {
-      const exists = prev.includes(cartelaId);
+      const stillExists = prev.includes(cartelaId);
       let updated: number[];
-      if (exists) {
+      if (stillExists) {
         // Deselect
         updated = prev.filter(id => id !== cartelaId);
         showToast(`Deselected Cartela #${cartelaId}`);
       } else {
-        // Direct click selection up to 4 cartelas max (no +/- stepper needed)
-        if (prev.length >= 4) {
-          showToast('⚠️ Maximum 4 cartelas allowed! Tap a selected number to remove it.');
-          return prev;
-        }
+        if (prev.length >= 4) return prev;
         updated = [...prev, cartelaId];
         showToast(`✓ Picked Cartela #${cartelaId} (${updated.length}/4)`);
       }
@@ -1765,6 +1856,19 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   const shuffleAllCartelas = (count: number = cardQuantity) => {
     if (hasTicket && roundPhase === 'playing') return;
+    const availableFunds = (balance || 0) + (bonus || 0);
+    const requestedCount = Math.max(1, Math.min(4, count));
+    const budget = checkCartelaBudget(requestedCount, betAmount, availableFunds);
+
+    if (budget.maxAffordableCards === 0) {
+      showToast(
+        lang === 'am'
+          ? `⚠️ በቂ ቀሪ ሂሳብ የለም! 1 ካርቴላ ${betAmount} ብር ይፈልጋል (ያለዎት: ${budget.availableAmount.toFixed(2)} ብር)።`
+          : `⚠️ Insufficient balance! 1 card requires ${betAmount} ETB (Available: ${budget.availableAmount.toFixed(2)} ETB).`
+      );
+      return;
+    }
+
     const used = new Set<number>();
     const getRandomUnique = () => {
       let id = Math.floor(1 + Math.random() * 600);
@@ -1775,20 +1879,21 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       return id;
     };
 
-    const targetCount = Math.max(1, Math.min(4, count));
+    const targetCount = Math.min(requestedCount, budget.maxAffordableCards);
     const newIds: number[] = [];
     for (let i = 0; i < targetCount; i++) {
       newIds.push(getRandomUnique());
     }
 
     setSelectedCartelaIds(newIds);
+    setCardQuantityState(Math.max(1, newIds.length));
     setCartela1Data(newIds[0] ? generateCardFromId(newIds[0], cardShuffleSeedRef.current) : []);
     setCartela2Data(newIds[1] ? generateCardFromId(newIds[1], cardShuffleSeedRef.current) : []);
     setCartela3Data(newIds[2] ? generateCardFromId(newIds[2], cardShuffleSeedRef.current) : []);
     setCartela4Data(newIds[3] ? generateCardFromId(newIds[3], cardShuffleSeedRef.current) : []);
 
     soundEngine.playPop();
-    showToast(count >= 2 ? `🎲 Shuffled Cartelas (#${newIds.join(', #')})` : `🎲 Shuffled to Cartela #${newIds[0]}`);
+    showToast(targetCount >= 2 ? `🎲 Shuffled Cartelas (#${newIds.join(', #')})` : `🎲 Shuffled to Cartela #${newIds[0]}`);
   };
 
   const selectSpecificCartela = (cardIdx: number, cartelaId: number) => {
@@ -1826,7 +1931,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     autoPlayRef.current = next;
     try {
       localStorage.setItem(AUTOPLAY_STORAGE_KEY, String(next));
-    } catch {}
+    } catch { }
 
     if (next) {
       // Switched to Auto-Play: auto-daub all numbers already drawn
@@ -1936,7 +2041,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         roundNumber: roundNumberRef.current,
         isAutoPlay: autoPlayRef.current
       }));
-    } catch {}
+    } catch { }
 
     // If joining during playing phase, auto-daub any numbers already drawn ONLY if Auto-Play is active
     if (autoPlayRef.current && calledNumbers.length > 0) {
@@ -1981,7 +2086,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setHasPreBoughtNext(false);
     try {
       localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY);
-    } catch {}
+    } catch { }
     refreshBalanceRef.current();
     showToast(`💸 ${refundAmount} ETB refunded to your wallet!`);
     return true;
@@ -2208,7 +2313,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setCartela2Data([]);
     setCartela3Data([]);
     setCartela4Data([]);
-    try { localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY); } catch {}
+    try { localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY); } catch { }
   };
 
   const startLobbyCountdown = () => {

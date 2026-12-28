@@ -3,6 +3,7 @@ import { useBingo } from '../../context/BingoContext.tsx';
 import { useWallet } from '../../context/WalletContext.tsx';
 import { useApp } from '../../context/AppContext.tsx';
 import { useLanguage } from '../../context/LanguageContext.tsx';
+import { checkCartelaBudget } from '../../../shared/cartelaBudget.ts';
 
 const ALL_CARTELA_NUMBERS = Array.from({ length: 600 }, (_, i) => i + 1);
 
@@ -44,6 +45,7 @@ export const CartelaPickerModal: React.FC = () => {
   if (!isCartelaPickerOpen) return null;
 
   const totalAvailableBalance = (balance || 0) + (bonus || 0);
+  const { maxAffordableCards } = checkCartelaBudget(activeSelected.length, betAmount, totalAvailableBalance);
   const isLockedInCountdown = !waitingForPlayers;
   const boardsText = `${activeSelected.length}/4`;
   const roundDisplay = waitingForPlayers
@@ -51,10 +53,10 @@ export const CartelaPickerModal: React.FC = () => {
     : `${betAmount} ETB · ⏱ ${lobbyCountdown}s`;
 
   return (
-    <div className="cartela-picker-overlay" onClick={isLockedInCountdown ? undefined : closeCartelaPicker}>
+    <div className="cartela-picker-overlay" onClick={closeCartelaPicker}>
       <div className="cartela-picker-modal-card brand-theme" onClick={e => e.stopPropagation()}>
 
-        {/* ── Top Bar (Matches Screenshot: Boards: N/4 | Balance | 10 ETB · ⏱) ── */}
+        {/* ── Top Bar (Matches Screenshot: Boards: N/4 | Balance | 10 ETB · ⏱ | Close ✕) ── */}
         <div className="afro-picker-topbar">
           <div className="afro-boards-counter-wrap">
             <span className="afro-boards-label">
@@ -64,7 +66,7 @@ export const CartelaPickerModal: React.FC = () => {
           </div>
 
           <div
-            className="afro-boards-counter-wrap"
+            className="afro-boards-counter-wrap afro-balance-badge"
             style={{ background: '#ecfdf5', borderColor: '#86efac' }}
             title={lang === 'am' ? 'ያለዎት ቀሪ ሂሳብ' : 'Available Balance'}
           >
@@ -78,28 +80,32 @@ export const CartelaPickerModal: React.FC = () => {
             <span className="stake-txt">{roundDisplay}</span>
           </div>
 
-          {!isLockedInCountdown && (
-            <button
-              type="button"
-              className="btn-afro-modal-close"
-              onClick={() => {
-                closeCartelaPicker();
-                switchPage('games');
-              }}
-              title="Back to Games"
-            >
-              <i className="fa-solid fa-xmark"></i>
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn-afro-modal-close"
+            onClick={closeCartelaPicker}
+            aria-label="Close Cartela Picker"
+            title={lang === 'am' ? 'ዝጋ' : 'Close'}
+          >
+            <i className="fa-solid fa-xmark"></i>
+          </button>
         </div>
 
         {/* ── Subtitle / Instructions + Auto/Manual Mode Toggle ── */}
         <div className="afro-picker-hint-bar" style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', width: '100%' }}>
             <span>
-              {lang === 'am'
-                ? `ከ 1 እስከ 4 ካርቴላ ቁጥሮችን በቀጥታ ይምረጡ`
-                : `Tap 1 to 4 cartela numbers directly`}
+              {maxAffordableCards === 0
+                ? (lang === 'am'
+                  ? `ቀሪ ሂሳብ በቂ አይደለም (1 ካርቴላ ${betAmount} ETB)`
+                  : `Insufficient balance for ${betAmount} ETB card`)
+                : maxAffordableCards < 4
+                  ? (lang === 'am'
+                    ? `በቀሪ ሂሳብዎ እስከ ${maxAffordableCards} ካርቴላ መምረጥ ይችላሉ`
+                    : `Pick 1 to ${maxAffordableCards} cards (by balance)`)
+                  : (lang === 'am'
+                    ? `ከ 1 እስከ 4 ካርቴላ ቁጥሮችን በቀጥታ ይምረጡ`
+                    : `Tap 1 to 4 cartela numbers directly`)}
             </span>
             <button
               type="button"

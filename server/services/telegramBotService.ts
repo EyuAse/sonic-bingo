@@ -357,7 +357,7 @@ export class TelegramBotService {
     const res = await this.callApi('setWebhook', {
       url: rawUrl,
       drop_pending_updates: false,
-      allowed_updates: ['message', 'my_chat_member']
+      allowed_updates: ['message', 'callback_query', 'my_chat_member']
     });
 
     if (res.ok) {
@@ -1251,6 +1251,121 @@ export class TelegramBotService {
   }
 
   /**
+   * Verifies real channel membership via Telegram getChatMember API.
+   * Fails open if channel config or bot admin permissions are unavailable so legitimate players are never locked out.
+   */
+  public async checkChannelSubscription(tgUserId?: number, channelIdInput?: string): Promise<{
+    isSubscribed: boolean;
+    enforced: boolean;
+    status?: string;
+    channelLink: string;
+    channelLabel: string;
+  }> {
+    const cfg = await this.getConfig();
+    const channel = this.normalizeChannelIdentifier(channelIdInput || cfg.channelId || '');
+    const channelLabel = channel ? (channel.startsWith('@') ? channel : '@sonicbingo') : '@sonicbingo';
+    const channelLink = channel && channel.startsWith('@')
+      ? `https://t.me/${channel.slice(1)}`
+      : 'https://t.me/sonicbingo';
+
+    if (!channel || !tgUserId) {
+      return { isSubscribed: true, enforced: false, channelLink, channelLabel };
+    }
+
+    try {
+      const memberRes = await this.callApi('getChatMember', {
+        chat_id: channel,
+        user_id: tgUserId
+      });
+
+      if (memberRes?.ok && memberRes.result?.status) {
+        const st = String(memberRes.result.status);
+        const isMember =
+          st === 'creator' ||
+          st === 'administrator' ||
+          st === 'member' ||
+          (st === 'restricted' && memberRes.result.is_member === true);
+        return {
+          isSubscribed: isMember,
+          enforced: true,
+          status: st,
+          channelLink,
+          channelLabel
+        };
+      }
+
+      const desc = String(memberRes?.description || '').toLowerCase();
+      if (desc.includes('user_not_participant') || desc.includes('participant_id_invalid')) {
+        return {
+          isSubscribed: false,
+          enforced: true,
+          status: 'left',
+          channelLink,
+          channelLabel
+        };
+      }
+
+      console.warn(`⚠️ [TelegramBotService] Channel check fail-open for ${channel}:`, memberRes?.description || 'API unavailable');
+      return { isSubscribed: true, enforced: false, channelLink, channelLabel };
+    } catch (err: any) {
+      console.warn('⚠️ [TelegramBotService] Channel subscription check error (fail-open):', err?.message || err);
+      return { isSubscribed: true, enforced: false, channelLink, channelLabel };
+    }
+  }
+
+  private async sendChannelJoinGate(chatId: number | string, channelLink: string, channelLabel: string) {
+    this.setChatMenuButtonForChat(chatId, 'commands').catch(() => {});
+    const gateText =
+      `📢 <b>መጨረሻ ደረጃ — የኛን ኦፊሴላዊ ቻናል ይቀላቀሉ!</b> 👑\n` +
+      `<b>Final Step — Join Our Official Channel!</b>\n\n` +
+      `✅ ስልክ ቁጥርዎ ተረጋግጧል! ጨዋታውን እና 50.00 ETB ቦነስዎን ለመክፈት እባክዎ ቻናላችንን (<b>${channelLabel}</b>) ይቀላቀሉ።\n\n` +
+      `1️⃣ <b>"📢 Join Official Channel"</b> የሚለውን ይጫኑ\n` +
+      `2️⃣ ከተቀላቀሉ በኋላ <b>"✅ ተቀላቅያለሁ / I Joined — Check"</b> የሚለውን ይጫኑ 👇`;
+
+    await this.sendMessage(chatId, gateText, {
+      inlineKeyboard: [
+        [{ text: `📢 ቻናሉን ይቀላቀሉ / Join ${channelLabel}`, url: channelLink }],
+        [{ text: '✅ ተቀላቅያለሁ / I Joined — Check', callback_data: 'verify_channel_join' }]
+      ]
+    });
+  }
+
+  private async sendVerifiedGameLaunch(
+    chatId: number | string,
+    tgUserId: number,
+    cleanPhone: string,
+    firstName: string | undefined,
+    username: string | undefined,
+    webAppUrl: string
+  ) {
+    const confirmMsg =
+      `✅ <b>ሁሉም ነገር ተረጋግጧል! መጫወት ይችላሉ</b> 📱🎉\n\n` +
+      `የተረጋገጠ ስልክ፡ <b>${cleanPhone}</b>\n` +
+      `የመመዝገቢያ ቦነስ፡ <b>50.00 ETB</b> ተሰጥቷል!\n\n` +
+      `እንኳን ደስ አለዎት! አሁን ጨዋታውን መክፈት ይችላሉ። ከታች ያለውን ይጫኑ 👇\n\n` +
+      `<i>Your account is verified and 50.00 ETB Bonus is active! Tap below to play:</i>`;
+
+    const playAppUrl = this.getVersionedWebAppUrl(webAppUrl, {
+      tg_id: tgUserId,
+      phone: cleanPhone,
+      first_name: firstName || undefined,
+      username: username || undefined
+    });
+
+    this.setChatMenuButtonForChat(chatId, 'web_app', playAppUrl).catch(() => {});
+
+    await this.sendMessage(chatId, confirmMsg, {
+      inlineKeyboard: [
+        [{ text: '🎮 አሁን ይጫወቱ / Play Sonic Bingo (50 ETB Gift)', web_app: { url: playAppUrl } }]
+      ]
+    });
+
+    await this.sendMessage(chatId, '👇 ከታች ባለው ሜኑ በፍጥነት መክፈት ይችላሉ / Quick Navigation:', {
+      replyMarkup: this.getStandardReplyKeyboard(playAppUrl)
+    });
+  }
+
+  /**
    * Inbound Telegram Webhook update handler (/start, /play, /help)
    */
   public async handleWebhookUpdate(update: any): Promise<boolean> {
@@ -1297,6 +1412,65 @@ export class TelegramBotService {
         return true;
       }
 
+      return true;
+    }
+
+    // Handle inline button callbacks (e.g. mandatory channel subscription check)
+    if (update.callback_query) {
+      const cq = update.callback_query;
+      const cqData = String(cq.data || '').trim();
+      const cqUserId = cq.from?.id;
+      const cqChatId = cq.message?.chat?.id || cqUserId;
+
+      if (cqData === 'verify_channel_join' && cqUserId && cqChatId) {
+        const userCheck = await query(
+          'SELECT id, phone, first_name, telegram_username FROM users WHERE telegram_id = $1 LIMIT 1',
+          [cqUserId]
+        ).catch(() => ({ rows: [] as any[] }));
+
+        const verifiedPhone = userCheck.rows[0]?.phone ? String(userCheck.rows[0].phone).trim() : '';
+        if (!verifiedPhone) {
+          await this.callApi('answerCallbackQuery', {
+            callback_query_id: cq.id,
+            text: '⚠️ እባክዎ መጀመሪያ ስልክ ቁጥርዎን ያጋሩ / Please share your phone number first.',
+            show_alert: true
+          }).catch(() => {});
+          await this.sendMessage(
+            cqChatId,
+            '📱 እባክዎ መጀመሪያ ከታች ያለውን ቁልፍ በመጫን ስልክ ቁጥርዎን ያጋሩ 👇',
+            { replyMarkup: this.getContactShareKeyboard() }
+          );
+          return true;
+        }
+
+        const cfg = await this.getConfig();
+        const sub = await this.checkChannelSubscription(cqUserId, cfg.channelId);
+        if (!sub.isSubscribed) {
+          await this.callApi('answerCallbackQuery', {
+            callback_query_id: cq.id,
+            text: `⚠️ እባክዎ መጀመሪያ ${sub.channelLabel} ቻናልን ይቀላቀሉ ከዚያ Check ይጫኑ! / Please join ${sub.channelLabel} first, then tap Check.`,
+            show_alert: true
+          }).catch(() => {});
+          return true;
+        }
+
+        await this.callApi('answerCallbackQuery', {
+          callback_query_id: cq.id,
+          text: '✅ ተረጋግጧል! ጨዋታው ተከፍቷል / Verified! Launching Sonic Bingo...'
+        }).catch(() => {});
+
+        await this.sendVerifiedGameLaunch(
+          cqChatId,
+          cqUserId,
+          verifiedPhone,
+          cq.from?.first_name || userCheck.rows[0]?.first_name || undefined,
+          cq.from?.username || userCheck.rows[0]?.telegram_username || undefined,
+          cfg.webAppUrl || 'https://t.me'
+        );
+        return true;
+      }
+
+      await this.callApi('answerCallbackQuery', { callback_query_id: cq.id }).catch(() => {});
       return true;
     }
 
@@ -1393,33 +1567,20 @@ export class TelegramBotService {
         console.warn('⚠️ [TelegramBotService] Failed to upsert phone for user:', dbErr);
       }
 
-      const confirmMsg =
-        `✅ <b>ስልክ ቁጥርዎ በተሳካ ሁኔታ ተረጋግጧል!</b> 📱🎉\n\n` +
-        `የተረጋገጠ ስልክ፡ <b>${cleanPhone}</b>\n` +
-        `የመመዝገቢያ ቦነስ፡ <b>50.00 ETB</b> ተሰጥቷል!\n\n` +
-        `እንኳን ደስ አለዎት! አሁን ጨዋታውን መክፈት ይችላሉ። ከታች ያለውን ይጫኑ 👇\n\n` +
-        `<i>Your phone has been verified and 50.00 ETB Bonus is active! Tap below to play:</i>`;
+      const channelSub = await this.checkChannelSubscription(tgUserId, cfg.channelId);
+      if (!channelSub.isSubscribed) {
+        await this.sendChannelJoinGate(chatId, channelSub.channelLink, channelSub.channelLabel);
+        return true;
+      }
 
-      const playAppUrl = this.getVersionedWebAppUrl(webAppUrl, {
-        tg_id: tgUserId,
-        phone: cleanPhone,
-        first_name: firstName || undefined,
-        username: username || undefined
-      });
-
-      this.setChatMenuButtonForChat(chatId, 'web_app', playAppUrl).catch(() => {});
-
-      // 1. Send celebration with prominent inline Play button
-      await this.sendMessage(chatId, confirmMsg, {
-        inlineKeyboard: [
-          [{ text: '🎮 አሁን ይጫወቱ / Play Sonic Bingo (50 ETB Gift)', web_app: { url: playAppUrl } }]
-        ]
-      });
-
-      // 2. Update bottom persistent quick keyboard
-      await this.sendMessage(chatId, '👇 ከታች ባለው ሜኑ በፍጥነት መክፈት ይችላሉ / Quick Navigation:', {
-        replyMarkup: this.getStandardReplyKeyboard(playAppUrl)
-      });
+      await this.sendVerifiedGameLaunch(
+        chatId,
+        tgUserId,
+        cleanPhone,
+        firstName || undefined,
+        username || undefined,
+        webAppUrl
+      );
       return true;
     }
 
@@ -1486,33 +1647,20 @@ export class TelegramBotService {
           }).catch(() => {});
         }
 
-        const confirmMsg =
-          `✅ <b>ስልክ ቁጥርዎ በተሳካ ሁኔታ ተረጋግጧል!</b> 📱🎉\n\n` +
-          `የተረጋገጠ ስልክ፡ <b>${cleanPhone}</b>\n` +
-          `የመመዝገቢያ ቦነስ፡ <b>50.00 ETB</b> ተሰጥቷል!\n\n` +
-          `እንኳን ደስ አለዎት! አሁን ጨዋታውን መክፈት ይችላሉ። ከታች ያለውን ይጫኑ 👇\n\n` +
-          `<i>Your phone has been verified and 50.00 ETB Bonus is active! Tap below to play:</i>`;
+        const channelSub = await this.checkChannelSubscription(tgUserId, cfg.channelId);
+        if (!channelSub.isSubscribed) {
+          await this.sendChannelJoinGate(chatId, channelSub.channelLink, channelSub.channelLabel);
+          return true;
+        }
 
-        const playAppUrl = this.getVersionedWebAppUrl(webAppUrl, {
-          tg_id: tgUserId,
-          phone: cleanPhone,
-          first_name: firstName || undefined,
-          username: username || undefined
-        });
-
-        this.setChatMenuButtonForChat(chatId, 'web_app', playAppUrl).catch(() => {});
-
-        // 1. Send celebration with prominent inline Play button
-        await this.sendMessage(chatId, confirmMsg, {
-          inlineKeyboard: [
-            [{ text: '🎮 አሁን ይጫወቱ / Play Sonic Bingo (50 ETB Gift)', web_app: { url: playAppUrl } }]
-          ]
-        });
-
-        // 2. Update bottom persistent quick keyboard
-        await this.sendMessage(chatId, '👇 ከታች ባለው ሜኑ በፍጥነት መክፈት ይችላሉ / Quick Navigation:', {
-          replyMarkup: this.getStandardReplyKeyboard(playAppUrl)
-        });
+        await this.sendVerifiedGameLaunch(
+          chatId,
+          tgUserId,
+          cleanPhone,
+          firstName || undefined,
+          username || undefined,
+          webAppUrl
+        );
         return true;
       } catch (err) {
         console.warn('⚠️ [TelegramBotService] Failed text phone verification:', err);
@@ -1646,7 +1794,14 @@ export class TelegramBotService {
         return true;
       }
 
-      // If user HAS verified phone, send standard welcome with Game Launcher
+      // ── 📢 MANDATORY CHANNEL SUBSCRIPTION CHECK ──
+      const channelSub = await this.checkChannelSubscription(msg.from?.id, cfg.channelId);
+      if (!channelSub.isSubscribed) {
+        await this.sendChannelJoinGate(chatId, channelSub.channelLink, channelSub.channelLabel);
+        return true;
+      }
+
+      // If user HAS verified phone & joined channel, send standard welcome with Game Launcher
       let welcomeText =
         `👋 <b>እንኳን ወደ ሶኒክ ቢንጎ በደህና መጡ!</b> 👑🎯\n` +
         `<b>Welcome to Sonic Bingo!</b>\n\n` +
@@ -1721,6 +1876,12 @@ export class TelegramBotService {
         return true;
       }
 
+      const channelSubHelp = await this.checkChannelSubscription(msg.from?.id, cfg.channelId);
+      if (!channelSubHelp.isSubscribed) {
+        await this.sendChannelJoinGate(chatId, channelSubHelp.channelLink, channelSubHelp.channelLabel);
+        return true;
+      }
+
       const helpText =
         `📖 <b>Sonic Bingo Help & Guides</b> 👑\n\n` +
         `1️⃣ <b>Select a Room:</b> Choose 10, 20, 50, or 100 ETB stake room.\n` +
@@ -1762,6 +1923,12 @@ export class TelegramBotService {
             one_time_keyboard: true
           }
         });
+        return true;
+      }
+
+      const channelSubBonus = await this.checkChannelSubscription(msg.from?.id, cfg.channelId);
+      if (!channelSubBonus.isSubscribed) {
+        await this.sendChannelJoinGate(chatId, channelSubBonus.channelLink, channelSubBonus.channelLabel);
         return true;
       }
 

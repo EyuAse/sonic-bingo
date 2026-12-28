@@ -29,6 +29,55 @@ class AudioEngineService {
   private preloadedAudios: Map<number, HTMLAudioElement> = new Map();
   private voiceBufferMap: Map<number, AudioBuffer> = new Map();
   private isAudioUnlocked: boolean = false;
+  private activeSpeechDonePromise: Promise<void> | null = null;
+  private activeSpeechResolve: (() => void) | null = null;
+  private activeSpeechSafetyTimer: number | null = null;
+
+  public isSpeechMuted(): boolean {
+    return this.isMuted;
+  }
+
+  private finishSpeechTracking() {
+    if (this.activeSpeechSafetyTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(this.activeSpeechSafetyTimer);
+      this.activeSpeechSafetyTimer = null;
+    }
+    if (this.activeSpeechResolve) {
+      const resolve = this.activeSpeechResolve;
+      this.activeSpeechResolve = null;
+      this.activeSpeechDonePromise = null;
+      resolve();
+    }
+  }
+
+  private startSpeechCompletionTracker(maxDurationMs: number = 2400) {
+    this.finishSpeechTracking();
+    this.activeSpeechDonePromise = new Promise<void>(resolve => {
+      this.activeSpeechResolve = resolve;
+      if (typeof window !== 'undefined') {
+        this.activeSpeechSafetyTimer = window.setTimeout(() => {
+          this.finishSpeechTracking();
+        }, maxDurationMs);
+      }
+    });
+  }
+
+  /**
+   * Resolves once the currently speaking ball announcement finishes (or after maxWaitMs).
+   */
+  public async waitForCurrentBallSpeech(maxWaitMs: number = 2200): Promise<void> {
+    if (this.isMuted || !this.activeSpeechDonePromise) return;
+    await Promise.race([
+      this.activeSpeechDonePromise,
+      new Promise<void>(resolve => {
+        if (typeof window !== 'undefined') {
+          window.setTimeout(resolve, maxWaitMs);
+        } else {
+          resolve();
+        }
+      })
+    ]);
+  }
 
   constructor() {
     this.initVoices();
@@ -417,8 +466,14 @@ class AudioEngineService {
           }
         };
 
-        audio.onended = () => finish(true);
-        audio.onerror = () => finish(false);
+        audio.onended = () => {
+          this.finishSpeechTracking();
+          finish(true);
+        };
+        audio.onerror = () => {
+          this.finishSpeechTracking();
+          finish(false);
+        };
 
         const playPromise = audio.play();
         if (playPromise !== undefined) {
@@ -485,6 +540,7 @@ class AudioEngineService {
       this.ctx.resume().catch(() => {});
     }
 
+    this.startSpeechCompletionTracker(2400);
     const audioUrl = this.getBallAudioUrl(num);
 
     // Tier 1: Direct Native Hardware Audio (100% pure human voice, zero radio/filter coloration)
@@ -498,6 +554,8 @@ class AudioEngineService {
           } catch {}
         }
         this.currentVoiceAudio = preloaded;
+        preloaded.onended = () => this.finishSpeechTracking();
+        preloaded.onerror = () => this.finishSpeechTracking();
         preloaded.currentTime = 0;
         preloaded.volume = 1.0;
         const playPromise = preloaded.play();
@@ -528,11 +586,14 @@ class AudioEngineService {
           source.buffer = cachedBuffer;
           // Direct bypass to destination: zero compression, zero EQ
           source.connect(this.ctx.destination);
+          source.onended = () => this.finishSpeechTracking();
           source.start();
           return;
         }
       } catch {}
     }
+
+    this.finishSpeechTracking();
   }
 
   /**
