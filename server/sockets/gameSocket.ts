@@ -141,6 +141,7 @@ export function setupGameSockets(io: Server) {
           winResult: room.winResult,
           occupiedCartelaIds,
           stakeRoomsSummary: gameEngine.getStakeRoomsSummary(),
+          stakeRoomsDetails: gameEngine.getStakeRoomsDetails(),
           userTickets: existingTickets,
           isPreBuy
         });
@@ -157,6 +158,7 @@ export function setupGameSockets(io: Server) {
         }
       }
       socket.emit('stake_rooms_summary', gameEngine.getStakeRoomsSummary());
+      socket.emit('stake_rooms_details', gameEngine.getStakeRoomsDetails());
     });
 
     // Cancel Ticket in Lobby (Room switch refund)

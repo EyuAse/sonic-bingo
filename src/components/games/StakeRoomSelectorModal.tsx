@@ -1,8 +1,12 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useBingo } from '../../context/BingoContext.tsx';
 import { useApp } from '../../context/AppContext.tsx';
 import { useWallet } from '../../context/WalletContext.tsx';
 import { useLanguage } from '../../context/LanguageContext.tsx';
+import { getApiBase } from '../../config/env.ts';
+import type { StakeRoomDetail } from '../../services/socketService.ts';
+
+const ALLOWED_STAKE_ROOM_IDS = new Set(['room-10', 'room-20', 'room-50', 'room-100']);
 
 interface StakeRoomSelectorModalProps {
   isOpen: boolean;
@@ -15,10 +19,64 @@ export const StakeRoomSelectorModal: React.FC<StakeRoomSelectorModalProps> = ({
   onClose,
   onSelectStake
 }) => {
-  const { setBetAmount, startLobbyCountdown, stakeRoomsSummary, betAmount } = useBingo();
+  const { setBetAmount, startLobbyCountdown, stakeRoomsSummary, stakeRoomsDetails, betAmount } = useBingo();
   const { switchPage } = useApp();
   const { balance, bonus, isBalanceVisible } = useWallet();
-  const { t, lang } = useLanguage();
+  const { lang } = useLanguage();
+  const [polledDetails, setPolledDetails] = useState<Record<number, StakeRoomDetail>>({});
+
+  // Sync live room details when socket push updates
+  useEffect(() => {
+    if (stakeRoomsDetails && Object.keys(stakeRoomsDetails).length > 0) {
+      setPolledDetails(prev => ({ ...prev, ...stakeRoomsDetails }));
+    }
+  }, [stakeRoomsDetails]);
+
+  // Fetch immediately on modal open and refresh every 2.5s while open (works even from GamesPage before joining a room)
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let isActive = true;
+    let activeController: AbortController | null = null;
+
+    const fetchLiveRooms = async () => {
+      try {
+        activeController?.abort();
+        activeController = new AbortController();
+        const res = await fetch(`${getApiBase()}/rooms`, { signal: activeController.signal });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!isActive || !Array.isArray(data?.rooms)) return;
+
+        const nextDetails: Record<number, StakeRoomDetail> = {};
+        for (const rm of data.rooms) {
+          if (!rm || !ALLOWED_STAKE_ROOM_IDS.has(rm.id)) continue;
+          const stake = Number(rm.stakeAmount);
+          if (!Number.isFinite(stake)) continue;
+          nextDetails[stake] = {
+            playersCount: Number(rm.playersCount ?? 0),
+            winnerPayout: Number(rm.winnerPayout ?? 0),
+            totalPot: Number(rm.totalPot ?? 0),
+            phase: String(rm.phase || 'lobby')
+          };
+        }
+        if (Object.keys(nextDetails).length > 0) {
+          setPolledDetails(prev => ({ ...prev, ...nextDetails }));
+        }
+      } catch {
+        // Ignore transient aborts/network jitter; next 2.5s tick or socket push updates live state
+      }
+    };
+
+    fetchLiveRooms();
+    const pollTimer = window.setInterval(fetchLiveRooms, 2500);
+
+    return () => {
+      isActive = false;
+      activeController?.abort();
+      window.clearInterval(pollTimer);
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -118,7 +176,9 @@ export const StakeRoomSelectorModal: React.FC<StakeRoomSelectorModalProps> = ({
         {/* 4 Stake Rooms Grid */}
         <div className="stake-rooms-grid">
           {rooms.map(r => {
-            const liveCount = stakeRoomsSummary[r.stake] || 0;
+            const detail = polledDetails[r.stake] || stakeRoomsDetails?.[r.stake];
+            const liveCount = detail ? detail.playersCount : (stakeRoomsSummary[r.stake] || 0);
+            const livePayout = detail?.winnerPayout ?? 0;
             const isSelected = betAmount === r.stake;
 
             return (
@@ -146,7 +206,18 @@ export const StakeRoomSelectorModal: React.FC<StakeRoomSelectorModalProps> = ({
                 </div>
 
                 <div className="room-footer-row">
-                  <span className="room-payout-label">{lang === 'am' ? 'እስከ' : 'Up to'} <strong>{r.maxPayout}</strong></span>
+                  <span className="room-payout-label">
+                    {livePayout > 0 ? (
+                      <>
+                        {lang === 'am' ? 'ደራሽ:' : 'Live Share:'}{' '}
+                        <strong>{Math.round(livePayout).toLocaleString()} ETB</strong>
+                      </>
+                    ) : (
+                      <>
+                        {lang === 'am' ? 'እስከ' : 'Up to'} <strong>{r.maxPayout}</strong>
+                      </>
+                    )}
+                  </span>
                   <span className="room-enter-cta">
                     {isSelected ? (
                       <span className="room-current-tag">{lang === 'am' ? '✓ አሁን ያለዎት' : '✓ CURRENT'}</span>

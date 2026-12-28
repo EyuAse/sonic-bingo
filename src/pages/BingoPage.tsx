@@ -116,7 +116,7 @@ export const BingoPage: React.FC = () => {
               <button
                 type="button"
                 disabled={claimInProgress}
-                className={`btn-in-game-bingo ${claimInProgress ? 'claiming' : ''}`}
+                className={`btn-in-game-bingo ${claimInProgress ? 'claiming' : hasWinningPattern ? 'bingo-claim-ready' : ''}`}
                 onClick={() => {
                   if (claimInProgress) return;
                   if (hasWinningPattern) {

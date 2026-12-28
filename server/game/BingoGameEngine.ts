@@ -142,7 +142,8 @@ export interface GameRoomState {
   targetCardMatrix?: BingoCell[];
   waitingForPlayers: boolean;   // true when < 2 real users have tickets; countdown frozen
   waitingForOtherHouses?: boolean; // true when this house finished early and waits for other active houses
-  isHoldingClaimWindow?: boolean;  // true when holding 3.0s window for manual player simultaneous claim
+  isHoldingClaimWindow?: boolean;  // true when holding 6.0s window for manual player claim
+  manualGraceHeldBall?: number;    // ball index on which solo manual grace hold already triggered this round
   realPlayerCount: number;      // live count of distinct real users with tickets
   dynamicBotTarget?: number;    // Phase 2: Dynamic bot target count for this round
   targetBotsToSeed?: StandbyBotProfile[]; // Phase 2: Pre-selected bots to trickle in during lobby countdown
@@ -435,6 +436,8 @@ class BingoGameEngine {
       targetFinishBall: 15,
       waitingForPlayers: true,
       waitingForOtherHouses: false,
+      isHoldingClaimWindow: false,
+      manualGraceHeldBall: 0,
       realPlayerCount: 0
     };
   }
@@ -506,6 +509,36 @@ class BingoGameEngine {
       50: getCount('room-50'),
       100: getCount('room-100')
     };
+  }
+
+  public getStakeRoomsDetails(): Record<number, {
+    playersCount: number;
+    winnerPayout: number;
+    totalPot: number;
+    phase: string;
+  }> {
+    const summary = this.getStakeRoomsSummary();
+    const buildDetail = (roomId: string, stake: number) => {
+      const r = this.rooms.get(roomId);
+      return {
+        playersCount: summary[stake] ?? 0,
+        winnerPayout: r?.winnerPayout ?? 0,
+        totalPot: r?.totalPot ?? 0,
+        phase: r?.phase ?? 'lobby'
+      };
+    };
+
+    return {
+      10: buildDetail('room-10', 10),
+      20: buildDetail('room-20', 20),
+      50: buildDetail('room-50', 50),
+      100: buildDetail('room-100', 100)
+    };
+  }
+
+  private emitStakeRoomsOverview() {
+    io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
+    io.emit('stake_rooms_details', this.getStakeRoomsDetails());
   }
 
   public getAllRooms() {
@@ -741,7 +774,7 @@ class BingoGameEngine {
             refundAmount
           });
           io.emit('user_balance_updated', { userId });
-          io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
+          this.emitStakeRoomsOverview();
 
           console.log(`💸 [Ticket Refund] Refunded ${refundAmount} ETB to user ${userId} from ${room.name}`);
           return { success: true, refunded: refundAmount };
@@ -912,7 +945,7 @@ class BingoGameEngine {
 
         // 5. Broadcast wallet and stake summaries
         io.emit('user_balance_updated', { userId });
-        io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
+        this.emitStakeRoomsOverview();
 
         console.log(`🔄 [Lobby Transfer] Transferred ${cardCount} tickets for user ${userId} from ${oldRoom.name} to ${newRoom.name} (Net difference: ${netDifference} ETB)`);
 
@@ -1221,7 +1254,7 @@ class BingoGameEngine {
           });
         }
 
-        io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
+        this.emitStakeRoomsOverview();
 
         const isPreBuy = false;
 
@@ -1486,6 +1519,7 @@ class BingoGameEngine {
       room.isProcessingVictory = false;
       room.waitingForOtherHouses = false;
       room.isHoldingClaimWindow = false;
+      room.manualGraceHeldBall = 0;
       room.phase = 'lobby';
       room.mode = 'active';
       room.lobbyCountdown = LOBBY_DURATION_SECONDS;
@@ -1757,6 +1791,8 @@ class BingoGameEngine {
 
       room.phase = 'locked';
       room.isProcessingVictory = false;
+      room.isHoldingClaimWindow = false;
+      room.manualGraceHeldBall = 0;
       room.lastBallTime = Date.now();
       this.recalculatePot(room);
 
@@ -2640,7 +2676,7 @@ class BingoGameEngine {
   }
 
   /**
-   * Holds a 4.2s claim window (with ball broadcast paused) when an active manual player also completed
+   * Holds a 6.0s claim window (with ball broadcast paused) when an active manual player also completed
    * a pattern on the current ball; otherwise concludes the round immediately.
    */
   private async holdManualClaimWindowOrResolve(
@@ -2657,18 +2693,55 @@ class BingoGameEngine {
   ): Promise<void> {
     if (this.hasManualClaimCandidate(room)) {
       const currentNum = room.currentCall?.num || room.drawnNumbers[room.drawnNumbers.length - 1];
+      const heldRoundNumber = room.roundNumber;
       room.isHoldingClaimWindow = true;
-      console.log(`⏱️ [${logPrefix}] Winner ready on ball ${currentNum}, but manual player also completed a line! Holding 4.2s claim window for room ${room.id}...`);
+      console.log(`⏱️ [${logPrefix}] Winner ready on ball ${currentNum}, but manual player also completed a line! Holding 6.0s claim window for room ${room.id}...`);
       setTimeout(async () => {
-        room.isHoldingClaimWindow = false;
-        if (room.mode === 'active' && !room.winResult) {
+        if (room.roundNumber === heldRoundNumber) {
+          room.isHoldingClaimWindow = false;
+        }
+        if (
+          room.roundNumber === heldRoundNumber &&
+          room.mode === 'active' &&
+          room.phase === 'playing' &&
+          !room.isProcessingVictory &&
+          !room.winResult
+        ) {
           await this.processRoundVictory(room, winners);
         }
-      }, 4200);
+      }, 6000);
       return;
     }
 
     await this.processRoundVictory(room, winners);
+  }
+
+  /**
+   * Holds a single 6.0s grace window when a manual player completes a pattern before any Auto/Bot card,
+   * pausing master ball advancement without skipping balls or double-triggering on the same ball.
+   */
+  private holdSoloManualGraceWindow(room: GameRoomState, logPrefix: string): boolean {
+    if (
+      room.isHoldingClaimWindow ||
+      room.isProcessingVictory ||
+      room.winResult ||
+      room.manualGraceHeldBall === room.drawnNumbers.length ||
+      !this.hasManualClaimCandidate(room)
+    ) {
+      return false;
+    }
+
+    const currentNum = room.currentCall?.num || room.drawnNumbers[room.drawnNumbers.length - 1];
+    const heldRoundNumber = room.roundNumber;
+    room.manualGraceHeldBall = room.drawnNumbers.length;
+    room.isHoldingClaimWindow = true;
+    console.log(`⏱️ [${logPrefix}] Manual player ready on ball ${currentNum} in room ${room.id}! Holding 6.0s grace window...`);
+    setTimeout(() => {
+      if (room.roundNumber === heldRoundNumber) {
+        room.isHoldingClaimWindow = false;
+      }
+    }, 6000);
+    return true;
   }
 
   /**
@@ -2803,6 +2876,17 @@ class BingoGameEngine {
       if (masterBallSequence.length === 0) {
         clearInterval(interval);
         this.startMasterWinnerCelebrationTimer();
+        return;
+      }
+
+      // Pause master ball draw whenever all active playing houses are holding a manual claim window
+      const activePlayingRooms = STAKE_ROOM_IDS
+        .map(id => this.rooms.get(id))
+        .filter((r): r is GameRoomState => Boolean(r && r.phase === 'playing' && r.mode === 'active'));
+      if (
+        activePlayingRooms.length > 0 &&
+        activePlayingRooms.every(r => r.isHoldingClaimWindow || r.isProcessingVictory || Boolean(r.winResult))
+      ) {
         return;
       }
 
@@ -2949,6 +3033,8 @@ class BingoGameEngine {
 
           if (winningCards.length > 0) {
             await this.holdManualClaimWindowOrResolve(room, winningCards, 'Claim Window');
+          } else {
+            this.holdSoloManualGraceWindow(room, 'Claim Window');
           }
         }
       }
@@ -3030,6 +3116,8 @@ class BingoGameEngine {
         if (extendedWinners.length > 0) {
           console.log(`🎉 [Extended Draw] Winner found on Ball #${room.drawnNumbers.length} in ${room.id}: ${extendedWinners[0].userName} (Cartela #${extendedWinners[0].cartelaId})`);
           await this.holdManualClaimWindowOrResolve(room, extendedWinners, 'Extended Draw Claim Window');
+        } else {
+          this.holdSoloManualGraceWindow(room, 'Extended Draw Claim Window');
         }
       }
 
@@ -3748,10 +3836,16 @@ class BingoGameEngine {
     }
 
     // Strict Single-Ball Rule for Manual Players:
-    // The winning pattern must contain the current active ball.
-    // If the next number is called before claiming, the pattern expires (slept bingo).
+    // The winning pattern must contain the current active ball (with an 800ms packet grace right after a ball transition).
     const currentNum = room.currentCall?.num || room.drawnNumbers[room.drawnNumbers.length - 1];
     const eligibleBalls = typeof currentNum === 'number' && currentNum > 0 ? [currentNum] : [];
+    const msSinceLastBall = Date.now() - (room.lastBallTime || 0);
+    if (msSinceLastBall <= 800 && room.drawnNumbers.length >= 2) {
+      const prevNum = room.drawnNumbers[room.drawnNumbers.length - 2];
+      if (typeof prevNum === 'number' && prevNum > 0 && !eligibleBalls.includes(prevNum)) {
+        eligibleBalls.push(prevNum);
+      }
+    }
 
     let eligibleWin = allWins[0];
 
@@ -3831,7 +3925,15 @@ class BingoGameEngine {
     }
 
     room.isHoldingClaimWindow = false;
-    await this.processRoundVictory(room, winningCards);
+    room.isProcessingVictory = true;
+    try {
+      await this.processRoundVictory(room, winningCards);
+    } catch (claimErr) {
+      if (!room.winResult) {
+        room.isProcessingVictory = false;
+      }
+      throw claimErr;
+    }
 
     return {
       success: true,
@@ -3990,7 +4092,7 @@ class BingoGameEngine {
       io.to(ARENA_ROOM_ID).emit('room_state', { ...payload, roomId: ARENA_ROOM_ID });
       io.to('default').emit('room_state', { ...payload, roomId: 'default' });
     }
-    io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
+    this.emitStakeRoomsOverview();
   }
 
   // Authoritative Disconnect Protection Helpers

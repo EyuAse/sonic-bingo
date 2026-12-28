@@ -9,7 +9,7 @@ import React, {
   useMemo
 } from 'react';
 import { soundEngine } from '../services/soundEngine.ts';
-import { socketService } from '../services/socketService.ts';
+import { socketService, type StakeRoomDetail } from '../services/socketService.ts';
 import { telegramService } from '../services/telegramService.ts';
 import { apiClient } from '../services/apiClient.ts';
 import { getApiBase } from '../config/env.ts';
@@ -82,6 +82,7 @@ interface BingoContextType {
   buyTicket: () => void;
   preBuyNextRound: () => void;
   stakeRoomsSummary: Record<number, number>;
+  stakeRoomsDetails: Record<number, StakeRoomDetail>;
 
   // 600 Cartelas Pool & Selection
   cardShuffleSeed: number;
@@ -347,6 +348,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, [betAmount, refreshJackpotPool]);
 
   const [stakeRoomsSummary, setStakeRoomsSummary] = useState<Record<number, number>>({ 10: 0, 20: 0, 50: 0, 100: 0 });
+  const [stakeRoomsDetails, setStakeRoomsDetails] = useState<Record<number, StakeRoomDetail>>({});
   const [cardQuantity, setCardQuantityState] = useState<number>(1);
   const [hasTicket, setHasTicket] = useState<boolean>(false);
   const [hasPreBoughtNext, setHasPreBoughtNext] = useState<boolean>(false);
@@ -738,9 +740,11 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const lastBallCalledAtRef = useRef<number>(0);
   const pendingWinModalTimerRef = useRef<number | null>(null);
   const pendingWinRevealSeqRef = useRef<number>(0);
+  const isWinRevealPendingRef = useRef<boolean>(false);
 
   const clearPendingWinReveal = useCallback(() => {
     pendingWinRevealSeqRef.current += 1;
+    isWinRevealPendingRef.current = false;
     if (pendingWinModalTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearTimeout(pendingWinModalTimerRef.current);
       pendingWinModalTimerRef.current = null;
@@ -760,6 +764,8 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   const scheduleWinModalReveal = useCallback((isRealUserWin: boolean, immediate: boolean = false) => {
     const revealNow = () => {
+      isWinRevealPendingRef.current = false;
+      setRoundPhase('winner');
       setShowWinModal(true);
       if (isRealUserWin) {
         soundEngine.playWinFanfare();
@@ -782,6 +788,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     }
 
     const seq = ++pendingWinRevealSeqRef.current;
+    isWinRevealPendingRef.current = true;
     if (pendingWinModalTimerRef.current !== null && typeof window !== 'undefined') {
       window.clearTimeout(pendingWinModalTimerRef.current);
       pendingWinModalTimerRef.current = null;
@@ -1018,6 +1025,18 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             try { localStorage.removeItem(ACTIVE_TICKET_STORAGE_KEY); } catch { }
           } else if (state.phase === 'playing') {
             setGameActive(true);
+          } else if (state.phase === 'winner') {
+            const elapsedSinceLastBall = lastBallCalledAtRef.current > 0 ? Date.now() - lastBallCalledAtRef.current : Infinity;
+            const currentRound = state.roundNumber || roundNumberRef.current;
+            const shouldDeferBanner =
+              isWinRevealPendingRef.current ||
+              (Boolean(state.winResult) &&
+                activeWinModalRoundRef.current !== currentRound &&
+                winModalDismissedForRoundRef.current !== currentRound &&
+                elapsedSinceLastBall <= 2400);
+            if (shouldDeferBanner) {
+              return prev;
+            }
           }
           return state.phase;
         });
@@ -1037,6 +1056,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       if (typeof state.realPlayerCount === 'number') setRealPlayerCount(state.realPlayerCount);
       if (typeof state.activeUsersCount === 'number') setActiveUsersCount(state.activeUsersCount);
       if (state.stakeRoomsSummary) setStakeRoomsSummary(state.stakeRoomsSummary);
+      if (state.stakeRoomsDetails) setStakeRoomsDetails(state.stakeRoomsDetails);
       if (Array.isArray(state.occupiedCartelaIds)) {
         setOccupiedCartelaIds(state.occupiedCartelaIds);
 
@@ -1245,7 +1265,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     // 4. Round Winner & Split Pot Handler
     const unsubRoundWinner = socketService.onRoundWinner((winData: any) => {
       if (winData.roomId && winData.roomId !== roomId) return;
-      setRoundPhase('winner');
+      // Hold off flipping roundPhase to 'winner' until scheduleWinModalReveal finishes final-ball speech
 
       // 🧹 If user did not hold a ticket for this round, release uncommitted cartela draft selections immediately
       if (!hasTicketRef.current && !hasPreBoughtNextRef.current) {
@@ -1442,13 +1462,17 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     };
   }, [getActiveRoomId, user?.id, currentPage, hasTicket]);
 
-  // Global Stake Rooms Player Count Summary (Runs continuously across all pages for modal/cards)
+  // Global Stake Rooms Player Count & Live Details Summary (Runs continuously across all pages for modal/cards)
   useEffect(() => {
     const unsubStakeSummary = socketService.onStakeRoomsSummary((summary) => {
       if (summary) setStakeRoomsSummary(summary);
     });
+    const unsubStakeDetails = socketService.onStakeRoomsDetails((details) => {
+      if (details) setStakeRoomsDetails(details);
+    });
     return () => {
       unsubStakeSummary();
+      unsubStakeDetails();
     };
   }, []);
 
@@ -1515,6 +1539,8 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             setIsCartelaPickerOpen(false);
             setRoomMode('spectating');
           }
+        } else if (data.phase === 'winner' && isWinRevealPendingRef.current) {
+          return prev;
         }
         return data.phase;
       });
@@ -1532,6 +1558,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     if (typeof data.realPlayerCount === 'number') setRealPlayerCount(data.realPlayerCount);
     if (typeof data.activeUsersCount === 'number') setActiveUsersCount(data.activeUsersCount);
     if (data.stakeRoomsSummary) setStakeRoomsSummary(data.stakeRoomsSummary);
+    if (data.stakeRoomsDetails) setStakeRoomsDetails(data.stakeRoomsDetails);
     if (Array.isArray(data.occupiedCartelaIds)) {
       setOccupiedCartelaIds(data.occupiedCartelaIds);
 
@@ -2274,6 +2301,8 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             houseFee: houseFee,
             netPrizePot: netPrizePot
           });
+          clearPendingWinReveal();
+          setRoundPhase('winner');
           setShowWinModal(true);
           soundEngine.playWinFanfare();
           isClaimingRef.current = false;
@@ -2390,6 +2419,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         buyTicket,
         preBuyNextRound,
         stakeRoomsSummary,
+        stakeRoomsDetails,
         cardShuffleSeed,
         selectedCartelaIds,
         setSelectedCartelaIds,

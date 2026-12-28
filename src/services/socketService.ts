@@ -18,6 +18,13 @@ export interface OfflineWinData {
   winningPattern: string;
 }
 
+export interface StakeRoomDetail {
+  playersCount: number;
+  winnerPayout: number;
+  totalPot: number;
+  phase: string;
+}
+
 class SocketService {
   private static instance: SocketService;
   private socket: Socket | null = null;
@@ -579,6 +586,11 @@ class SocketService {
   // Stake Rooms Player Count Summary
   public onStakeRoomsSummary(callback: (summary: Record<number, number>) => void): () => void {
     return this.subscribeEvent('stake_rooms_summary', callback);
+  }
+
+  // Stake Rooms Live Details (Players Count + Live Winner Payout + Phase)
+  public onStakeRoomsDetails(callback: (details: Record<number, StakeRoomDetail>) => void): () => void {
+    return this.subscribeEvent('stake_rooms_details', callback);
   }
 
   // Lone-Player Stake Protection Notice in Unqualified Houses (< 2 players)
