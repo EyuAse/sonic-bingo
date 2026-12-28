@@ -676,8 +676,9 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
     const markMatching = (cells: BingoCell[]) => {
       return cells.map(c => {
-        if (!c.marked && !c.isFree && drawnNums.includes(c.val as number)) {
-          return { ...c, marked: true };
+        const shouldBeMarked = Boolean(c.isFree || (typeof c.val === 'number' && drawnNums.includes(c.val)));
+        if (c.marked !== shouldBeMarked) {
+          return { ...c, marked: shouldBeMarked };
         }
         return c;
       });
@@ -892,10 +893,9 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       // Room isolation guard: ignore broadcasts from other stake rooms
       if (state.roomId && state.roomId !== roomId) return;
 
-      if (typeof state.cardShuffleSeed === 'number' && state.cardShuffleSeed > 0) {
-        cardShuffleSeedRef.current = state.cardShuffleSeed;
-        setCardShuffleSeed(state.cardShuffleSeed);
-      }
+      // Keep Cartela #1..#600 card numbers permanent across rounds
+      cardShuffleSeedRef.current = 0;
+      setCardShuffleSeed(0);
 
       if (typeof state.roundNumber === 'number' && state.roundNumber !== roundNumberRef.current) {
         console.log(`🔄 [BingoContext] Round transition: #${roundNumberRef.current} -> #${state.roundNumber}`);
@@ -1375,10 +1375,8 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const applyRoomSnapshot = useCallback((data: any) => {
     if (!data || !data.success) return;
 
-    if (typeof data.cardShuffleSeed === 'number' && data.cardShuffleSeed > 0) {
-      cardShuffleSeedRef.current = data.cardShuffleSeed;
-      setCardShuffleSeed(data.cardShuffleSeed);
-    }
+    cardShuffleSeedRef.current = 0;
+    setCardShuffleSeed(0);
 
     if (typeof data.roundNumber === 'number' && data.roundNumber !== roundNumberRef.current) {
       setRoundNumber(data.roundNumber);
@@ -2078,6 +2076,7 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const c1 = overrideCardIdx === 0 && overrideCells ? overrideCells : cartela1Data;
     const c2 = overrideCardIdx === 1 && overrideCells ? overrideCells : cartela2Data;
     const c3 = overrideCardIdx === 2 && overrideCells ? overrideCells : cartela3Data;
+    const c4 = overrideCardIdx === 3 && overrideCells ? overrideCells : cartela4Data;
 
     const currentNum = currentCall?.num ?? null;
     let activeWinCardIdx: number = -1;
@@ -2087,23 +2086,28 @@ export const BingoProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       const win1 = checkWinningPatterns(c1);
       const win2 = totalPlayableCards >= 2 ? checkWinningPatterns(c2) : null;
       const win3 = totalPlayableCards >= 3 ? checkWinningPatterns(c3) : null;
+      const win4 = totalPlayableCards >= 4 ? checkWinningPatterns(c4) : null;
       if (win1) { activeWinCardIdx = 0; detectedWinningLine = win1; }
       else if (win2) { activeWinCardIdx = 1; detectedWinningLine = win2; }
       else if (win3) { activeWinCardIdx = 2; detectedWinningLine = win3; }
+      else if (win4) { activeWinCardIdx = 3; detectedWinningLine = win4; }
     } else {
       const eligibleBalls = typeof currentCall?.num === 'number' && currentCall.num > 0 ? [currentCall.num] : [];
       const active1 = getActiveWinningPatternOnBall(c1, eligibleBalls);
       const active2 = totalPlayableCards >= 2 ? getActiveWinningPatternOnBall(c2, eligibleBalls) : null;
       const active3 = totalPlayableCards >= 3 ? getActiveWinningPatternOnBall(c3, eligibleBalls) : null;
+      const active4 = totalPlayableCards >= 4 ? getActiveWinningPatternOnBall(c4, eligibleBalls) : null;
       if (active1) { activeWinCardIdx = 0; detectedWinningLine = active1; }
       else if (active2) { activeWinCardIdx = 1; detectedWinningLine = active2; }
       else if (active3) { activeWinCardIdx = 2; detectedWinningLine = active3; }
+      else if (active4) { activeWinCardIdx = 3; detectedWinningLine = active4; }
       else {
         // Player clicked BINGO in manual mode, but no pattern is active on the current ball
         const any1 = checkWinningPatterns(c1);
         const any2 = totalPlayableCards >= 2 ? checkWinningPatterns(c2) : null;
         const any3 = totalPlayableCards >= 3 ? checkWinningPatterns(c3) : null;
-        if (any1 || any2 || any3) {
+        const any4 = totalPlayableCards >= 4 ? checkWinningPatterns(c4) : null;
+        if (any1 || any2 || any3 || any4) {
           showToast("⚠️ Missed Bingo! That pattern expired because the next number was called. Keep playing to complete a new pattern!");
         } else {
           showToast("Complete any 5-in-a-row line on your card to call BINGO!");

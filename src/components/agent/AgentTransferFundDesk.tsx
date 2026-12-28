@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { apiClient } from '../../services/apiClient.ts';
+import { parsePhoneTransferQuery } from '../../../shared/phoneUtils.ts';
 
 interface AgentTransferFundDeskProps {
   agentProfile: any;
@@ -32,7 +33,7 @@ export const AgentTransferFundDesk: React.FC<AgentTransferFundDeskProps> = ({
 
   useEffect(() => {
     const q = searchQuery.trim();
-    if (q.replace(/^@+/, '').length < 2) {
+    if (!parsePhoneTransferQuery(q).isValidPhoneQuery) {
       setResults([]);
       return;
     }
@@ -136,22 +137,34 @@ export const AgentTransferFundDesk: React.FC<AgentTransferFundDeskProps> = ({
         }}
       >
         <label style={{ display: 'block', fontSize: '13px', fontWeight: 700, marginBottom: '6px' }}>
-          1. Find Player (Name, @username, +251 or 09/07 phone)
+          1. Find Player by Registered Phone Number (09... / 07... / +251...)
         </label>
         <input
-          type="text"
+          type="tel"
+          inputMode="tel"
           value={searchQuery}
-          onChange={e => setSearchQuery(e.target.value)}
-          placeholder="Search player name, @username, 09..., or +251..."
+          onChange={e => {
+            setSearchQuery(e.target.value);
+            if (selectedPlayer) setSelectedPlayer(null);
+          }}
+          placeholder="Enter registered phone (e.g. 0918518514 or +2519...)"
           style={{
             width: '100%',
             padding: '11px 14px',
             borderRadius: '12px',
-            border: '1px solid #cbd5e1',
+            border: searchQuery.trim().length > 0 && !/^[\d\s+\-()]*$/.test(searchQuery.trim())
+              ? '1px solid #f87171'
+              : '1px solid #cbd5e1',
             fontSize: '14px',
             boxSizing: 'border-box'
           }}
         />
+
+        {searchQuery.trim().length > 0 && !/^[\d\s+\-()]*$/.test(searchQuery.trim()) && !selectedPlayer && (
+          <div style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600, marginTop: '8px' }}>
+            Fund transfers only support registered phone numbers (e.g. 09XXXXXXXX or +2519XXXXXXXX).
+          </div>
+        )}
 
         {isSearching && (
           <div style={{ fontSize: '12.5px', color: '#64748b', marginTop: '8px' }}>Searching players...</div>

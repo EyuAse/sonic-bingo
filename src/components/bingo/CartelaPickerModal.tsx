@@ -168,8 +168,8 @@ export const CartelaPickerModal: React.FC = () => {
                 const isTaken = occupiedCartelaIds.includes(num);
 
                 let cellClass = 'afro-num-pill';
-                if (isSelected) cellClass += ' selected';
-                else if (isTaken) cellClass += ' taken';
+                if (isTaken) cellClass += ' taken';
+                else if (isSelected) cellClass += ' selected';
 
                 return (
                   <button

@@ -6,6 +6,7 @@ import { gameEngine } from '../game/BingoGameEngine.ts';
 import { generateCardFromId } from '../game/cartelaGenerator.ts';
 import { coinService } from '../services/coinService.ts';
 import { executeAgentDepositApproval, executeDirectDepositApproval } from '../services/depositAutoApprovalService.ts';
+import { buildStrictPhoneSearchSql, parsePhoneTransferQuery } from '../../shared/phoneUtils.ts';
 
 const router = Router();
 
@@ -2331,32 +2332,30 @@ router.post('/cancel-withdrawal', requireAuth, async (req: AuthenticatedRequest,
 
 /**
  * GET /api/wallet/transfer/search-users?q=...
- * Search registered players by Telegram @username or name for Rewards Fund Transfer.
+ * Search registered players strictly by their registered Ethiopian phone number (09... / +2519... / 07... / +2517...).
  */
 router.get('/transfer/search-users', requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const senderId = req.user!.id;
-    const rawQ = String(req.query.q || '').trim().replace(/^@+/, '');
+    const rawQ = String(req.query.q || '').trim();
+    const params: any[] = [senderId];
+    const phoneFilter = buildStrictPhoneSearchSql(rawQ, params);
 
-    if (rawQ.length < 2) {
+    if (!phoneFilter.isValid) {
       return res.json({ success: true, users: [] });
     }
 
-    const pattern = `%${rawQ}%`;
     const usersRes = await query(
-      `SELECT id, full_name, telegram_username
+      `SELECT id, full_name, phone, telegram_username
        FROM users
        WHERE id <> $1
          AND COALESCE(is_bot, false) = false
-         AND (
-           telegram_username ILIKE $2
-           OR full_name ILIKE $2
-         )
+         AND ${phoneFilter.sql}
        ORDER BY
-         CASE WHEN LOWER(COALESCE(telegram_username, '')) = LOWER($3) THEN 0 ELSE 1 END,
+         ${phoneFilter.canonicalExact ? `CASE WHEN TRIM(phone) = $${params.push(phoneFilter.canonicalExact)} THEN 0 ELSE 1 END,` : ''}
          created_at DESC
        LIMIT 10`,
-      [senderId, pattern, rawQ]
+      params
     );
 
     return res.json({
@@ -2364,6 +2363,7 @@ router.get('/transfer/search-users', requireAuth, async (req: AuthenticatedReque
       users: usersRes.rows.map((u: any) => ({
         id: u.id,
         fullName: u.full_name || 'Sonic Player',
+        phone: String(u.phone || '').trim(),
         telegramUsername: u.telegram_username ? String(u.telegram_username).trim().replace(/^@+/, '') : null
       }))
     });
@@ -2376,16 +2376,22 @@ router.get('/transfer/search-users', requireAuth, async (req: AuthenticatedReque
 /**
  * POST /api/wallet/transfer
  * Transfer funds from sender's real balance (wallets.balance) to recipient's non-withdrawable bonus balance (wallets.bonus).
+ * Recipients must be registered with a valid phone number.
  */
 router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => {
   try {
     const senderId = req.user!.id;
-    const { recipientId, amount } = req.body || {};
+    const { recipientId, recipientPhone, amount } = req.body || {};
 
-    if (!recipientId || typeof recipientId !== 'string') {
-      return res.status(400).json({ success: false, error: 'Please select a valid recipient player.' });
+    const hasRecipientId = typeof recipientId === 'string' && recipientId.trim().length > 0;
+    const parsedPhone = typeof recipientPhone === 'string' ? parsePhoneTransferQuery(recipientPhone) : null;
+    if (!hasRecipientId && !(parsedPhone?.isCompletePhone && parsedPhone.canonical && parsedPhone.alt && parsedPhone.intlNoPlus)) {
+      return res.status(400).json({
+        success: false,
+        error: 'Please enter or select a recipient using their registered phone number.'
+      });
     }
-    if (recipientId === senderId) {
+    if (hasRecipientId && recipientId.trim() === senderId) {
       return res.status(400).json({ success: false, error: 'You cannot transfer funds to yourself.' });
     }
 
@@ -2408,18 +2414,38 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
     `);
 
     const result = await withTransaction(async (client) => {
-      const recipientRes = await client.query(
-        `SELECT id, full_name, telegram_username, COALESCE(is_bot, false) AS is_bot
-         FROM users WHERE id = $1 LIMIT 1`,
-        [recipientId]
-      );
+      const recipientRes = hasRecipientId
+        ? await client.query(
+            `SELECT id, full_name, phone, telegram_username, COALESCE(is_bot, false) AS is_bot
+             FROM users WHERE id = $1 LIMIT 1`,
+            [recipientId.trim()]
+          )
+        : await client.query(
+            `SELECT id, full_name, phone, telegram_username, COALESCE(is_bot, false) AS is_bot
+             FROM users
+             WHERE COALESCE(NULLIF(TRIM(phone), ''), '') <> ''
+               AND TRIM(phone) IN ($1, $2, $3)
+             LIMIT 1`,
+            [parsedPhone!.canonical, parsedPhone!.alt, parsedPhone!.intlNoPlus]
+          );
+
       if (recipientRes.rows.length === 0 || recipientRes.rows[0].is_bot) {
         throw new Error('Recipient player account not found.');
       }
       const recipient = recipientRes.rows[0];
+      const resolvedRecipientId: string = recipient.id;
+
+      if (resolvedRecipientId === senderId) {
+        throw new Error('You cannot transfer funds to yourself.');
+      }
+
+      const registeredPhone = String(recipient.phone || '').trim();
+      if (!registeredPhone) {
+        throw new Error('Recipient account must have a registered phone number to receive transfers.');
+      }
 
       // Lock both wallets in deterministic order to prevent deadlocks
-      const lockOrder = [senderId, recipientId].sort();
+      const lockOrder = [senderId, resolvedRecipientId].sort();
       for (const uid of lockOrder) {
         await client.query(`SELECT user_id FROM wallets WHERE user_id = $1 FOR UPDATE`, [uid]);
       }
@@ -2439,7 +2465,7 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
 
       const recipientWalletRes = await client.query(
         `SELECT balance, bonus FROM wallets WHERE user_id = $1`,
-        [recipientId]
+        [resolvedRecipientId]
       );
       if (recipientWalletRes.rows.length === 0) {
         throw new Error('Recipient wallet not found.');
@@ -2458,7 +2484,7 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
          SET bonus = bonus + $1, updated_at = NOW()
          WHERE user_id = $2
          RETURNING balance, bonus`,
-        [numAmount, recipientId]
+        [numAmount, resolvedRecipientId]
       );
 
       const txRef = `TRF-${Date.now().toString().slice(-8)}`;
@@ -2469,7 +2495,7 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
       await client.query(
         `INSERT INTO fund_transfers (sender_id, recipient_id, recipient_username, amount, credited_wallet, status)
          VALUES ($1, $2, $3, $4, 'bonus_balance', 'completed')`,
-        [senderId, recipientId, cleanRecipientUsername, numAmount]
+        [senderId, resolvedRecipientId, registeredPhone, numAmount]
       );
 
       const newSenderBalance = parseFloat(updatedSender.rows[0].balance || '0');
@@ -2485,7 +2511,7 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
           numAmount,
           newSenderBalance,
           `${txRef}-OUT`,
-          `Transferred ${numAmount.toFixed(2)} ETB to ${cleanRecipientUsername ? `@${cleanRecipientUsername}` : recipient.full_name} (Bonus Balance)`
+          `Transferred ${numAmount.toFixed(2)} ETB to ${recipient.full_name || 'Player'} (${registeredPhone}) (Bonus Balance)`
         ]
       );
 
@@ -2493,7 +2519,7 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
         `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, payment_method, description)
          VALUES ($1, 'bonus', $2, $3, $4, 'completed', 'Rewards Transfer', $5)`,
         [
-          recipientId,
+          resolvedRecipientId,
           numAmount,
           newRecipientBalance + newRecipientBonus,
           `${txRef}-IN`,
@@ -2503,7 +2529,9 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
 
       return {
         txRef,
+        recipientId: resolvedRecipientId,
         recipientName: recipient.full_name || 'Player',
+        recipientPhone: registeredPhone,
         recipientUsername: cleanRecipientUsername,
         newSenderBalance,
         newSenderBonus,
@@ -2523,18 +2551,19 @@ router.post('/transfer', requireAuth, async (req: AuthenticatedRequest, res) => 
     io.emit(`user_${senderId}_balance`, senderPayload);
 
     const recipientPayload = {
-      userId: recipientId,
+      userId: result.recipientId,
       newBalance: result.newRecipientBalance,
       balance: result.newRecipientBalance,
       bonus: result.newRecipientBonus,
       type: 'fund_transfer_received'
     };
     io.emit('user_balance_updated', recipientPayload);
-    io.emit(`user_${recipientId}_balance`, recipientPayload);
+    io.emit(`user_${result.recipientId}_balance`, recipientPayload);
 
     return res.json({
       success: true,
-      message: `Transferred ${numAmount.toFixed(2)} ETB to ${result.recipientUsername ? `@${result.recipientUsername}` : result.recipientName}'s Bonus Balance.`,
+      message: `Transferred ${numAmount.toFixed(2)} ETB to ${result.recipientName} (${result.recipientPhone})'s Bonus Balance.`,
+      recipientPhone: result.recipientPhone,
       newBalance: result.newSenderBalance,
       newBonus: result.newSenderBonus,
       txRef: result.txRef

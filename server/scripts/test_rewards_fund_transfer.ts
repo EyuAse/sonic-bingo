@@ -45,18 +45,36 @@ async function runTests() {
     const senderToken = generateToken({ id: senderId!, phone: senderPhone, fullName: 'Test Sender', role: 'player' });
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${senderToken}` };
 
-    // Test 1: Search by @username returns recipient and excludes self
-    const searchRes = await fetch(`${baseUrl}/transfer/search-users?q=@${recipientUsername}`, { headers });
+    // Test 1a: Searching by @username or name MUST return 0 users (phone-number-only enforcement)
+    const usernameSearchRes = await fetch(`${baseUrl}/transfer/search-users?q=@${recipientUsername}`, { headers });
+    const usernameSearchJson: any = await usernameSearchRes.json();
+    if (!usernameSearchJson.success || usernameSearchJson.users.length !== 0) {
+      throw new Error(`Expected username search to return 0 users, got: ${JSON.stringify(usernameSearchJson)}`);
+    }
+    const nameSearchRes = await fetch(`${baseUrl}/transfer/search-users?q=Test%20Recipient`, { headers });
+    const nameSearchJson: any = await nameSearchRes.json();
+    if (!nameSearchJson.success || nameSearchJson.users.length !== 0) {
+      throw new Error(`Expected name search to return 0 users, got: ${JSON.stringify(nameSearchJson)}`);
+    }
+
+    // Test 1b: Searching by registered phone (09... and +2519...) returns recipient and excludes self
+    const searchRes = await fetch(`${baseUrl}/transfer/search-users?q=${encodeURIComponent(recipientPhone)}`, { headers });
     const searchJson: any = await searchRes.json();
     if (!searchJson.success || searchJson.users.length !== 1 || searchJson.users[0].id !== recipientId) {
-      throw new Error(`Search test failed: ${JSON.stringify(searchJson)}`);
+      throw new Error(`Phone search test failed: ${JSON.stringify(searchJson)}`);
     }
-    const selfSearchRes = await fetch(`${baseUrl}/transfer/search-users?q=@${senderUsername}`, { headers });
+    const intlPhone = `+251${recipientPhone.slice(1)}`;
+    const intlSearchRes = await fetch(`${baseUrl}/transfer/search-users?q=${encodeURIComponent(intlPhone)}`, { headers });
+    const intlSearchJson: any = await intlSearchRes.json();
+    if (!intlSearchJson.success || intlSearchJson.users.length !== 1 || intlSearchJson.users[0].id !== recipientId) {
+      throw new Error(`Intl (+251) phone search failed: ${JSON.stringify(intlSearchJson)}`);
+    }
+    const selfSearchRes = await fetch(`${baseUrl}/transfer/search-users?q=${encodeURIComponent(senderPhone)}`, { headers });
     const selfSearchJson: any = await selfSearchRes.json();
     if (selfSearchJson.users.some((u: any) => u.id === senderId)) {
       throw new Error('Self search should exclude sender!');
     }
-    console.log('✅ Test 1 Passed: Search by @username returns recipient & excludes self');
+    console.log('✅ Test 1 Passed: Transfer search strictly enforces registered phone numbers & blocks username/name');
 
     // Test 2: Self-transfer rejected
     const selfTx = await fetch(`${baseUrl}/transfer`, {

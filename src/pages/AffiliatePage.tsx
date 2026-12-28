@@ -8,6 +8,7 @@ import { useBingo } from '../context/BingoContext.tsx';
 import { telegramService } from '../services/telegramService.ts';
 import { apiClient } from '../services/apiClient.ts';
 import { GrandJackpotContent } from '../components/jackpot/GrandJackpotModal.tsx';
+import { parsePhoneTransferQuery } from '../../shared/phoneUtils.ts';
 
 interface ReferredFriend {
   id: string;
@@ -39,15 +40,18 @@ export const AffiliatePage: React.FC = () => {
 
   // Transfer Fund State
   const [transferSearchQuery, setTransferSearchQuery] = useState('');
-  const [transferResults, setTransferResults] = useState<Array<{ id: string; fullName: string; telegramUsername: string | null }>>([]);
+  const [transferResults, setTransferResults] = useState<Array<{ id: string; fullName: string; phone: string; telegramUsername: string | null }>>([]);
   const [isSearchingTransfer, setIsSearchingTransfer] = useState(false);
-  const [selectedRecipient, setSelectedRecipient] = useState<{ id: string; fullName: string; telegramUsername: string | null } | null>(null);
+  const [selectedRecipient, setSelectedRecipient] = useState<{ id: string; fullName: string; phone: string; telegramUsername: string | null } | null>(null);
   const [transferAmount, setTransferAmount] = useState('');
   const [isTransferring, setIsTransferring] = useState(false);
 
+  const parsedPhoneQuery = parsePhoneTransferQuery(transferSearchQuery);
+  const hasNonPhoneInput = transferSearchQuery.trim().length > 0 && !/^[\d\s+\-()]*$/.test(transferSearchQuery.trim());
+
   useEffect(() => {
-    const q = transferSearchQuery.trim().replace(/^@+/, '');
-    if (activeRewardTab !== 'transfer' || q.length < 2) {
+    const q = transferSearchQuery.trim();
+    if (activeRewardTab !== 'transfer' || !parsePhoneTransferQuery(q).isValidPhoneQuery) {
       setTransferResults([]);
       return;
     }
@@ -452,7 +456,7 @@ export const AffiliatePage: React.FC = () => {
           </div>
         )}
 
-        {/* PAGE 4: TRANSFER FUND SUB-PAGE (Search by Telegram @username -> Send to Bonus Balance) */}
+        {/* PAGE 4: TRANSFER FUND SUB-PAGE (Search by Registered Phone Number -> Send to Bonus Balance) */}
         {activeRewardTab === 'transfer' && (
           <div
             style={{
@@ -473,8 +477,8 @@ export const AffiliatePage: React.FC = () => {
                 </h2>
                 <p style={{ margin: '3px 0 0', fontSize: '12px', color: '#64748b' }}>
                   {lang === 'am'
-                    ? 'በቴሌግራም መለያ ስም (@username) ተጫዋች ፈልገው ወደ ቦነስ ሂሳባቸው ያስተላልፉ።'
-                    : 'Search a player by Telegram @username and send funds to their Bonus Balance.'}
+                    ? 'ተጫዋቹ የተመዘገበበትን ስልክ ቁጥር (09... / 07...) በመፈለግ ወደ ቦነስ ሂሳባቸው ያስተላልፉ።'
+                    : 'Search a player strictly by their registered phone number and send funds to their Bonus Balance.'}
                 </p>
               </div>
               <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -511,23 +515,26 @@ export const AffiliatePage: React.FC = () => {
 
             <div>
               <label style={{ display: 'block', fontSize: '12px', fontWeight: 800, color: '#334155', marginBottom: '6px' }}>
-                {lang === 'am' ? '1. ተጫዋች በቴሌግራም @username ይፈልጉ' : '1. Search Player by Telegram @username'}
+                {lang === 'am' ? '1. የተመዘገበ ስልክ ቁጥር ያስገቡ (09... / 07...)' : '1. Registered Phone Number (09XXXXXXXX / 07XXXXXXXX)'}
               </label>
               <div style={{ position: 'relative' }}>
-                <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#64748b', fontWeight: 800 }}>@</span>
+                <span style={{ position: 'absolute', left: '12px', top: '50%', transform: 'translateY(-50%)', color: '#64748b', fontSize: '13px' }}>
+                  <i className="fa-solid fa-phone"></i>
+                </span>
                 <input
-                  type="text"
+                  type="tel"
+                  inputMode="tel"
                   value={transferSearchQuery}
                   onChange={(e) => {
                     setTransferSearchQuery(e.target.value);
                     if (selectedRecipient) setSelectedRecipient(null);
                   }}
-                  placeholder={lang === 'am' ? 'የቴሌግራም ስም ያስገቡ (ለምሳሌ EyuAse)' : 'Enter Telegram username or name...'}
+                  placeholder={lang === 'am' ? 'ስልክ ቁጥር ያስገቡ (ለምሳሌ 0918518514)' : 'Enter phone number (e.g. 0918518514 or +2519...)'}
                   style={{
                     width: '100%',
-                    padding: '10px 12px 10px 28px',
+                    padding: '10px 12px 10px 34px',
                     borderRadius: '12px',
-                    border: '1px solid #cbd5e1',
+                    border: hasNonPhoneInput ? '1px solid #f87171' : '1px solid #cbd5e1',
                     fontSize: '14px',
                     fontWeight: 600,
                     color: '#0f172a',
@@ -535,6 +542,14 @@ export const AffiliatePage: React.FC = () => {
                   }}
                 />
               </div>
+
+              {hasNonPhoneInput && !selectedRecipient && (
+                <div style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600, marginTop: '8px' }}>
+                  {lang === 'am'
+                    ? 'ማስተላለፍ የሚቻለው በተመዘገበ ስልክ ቁጥር ብቻ ነው (ለምሳሌ 09XXXXXXXX ወይም 07XXXXXXXX)።'
+                    : 'Transfers only support registered phone numbers (e.g. 09XXXXXXXX or +2519XXXXXXXX).'}
+                </div>
+              )}
 
               {isSearchingTransfer && (
                 <div style={{ fontSize: '12px', color: '#64748b', marginTop: '8px' }}>
@@ -551,7 +566,7 @@ export const AffiliatePage: React.FC = () => {
                       type="button"
                       onClick={() => {
                         setSelectedRecipient(u);
-                        setTransferSearchQuery(u.telegramUsername ? `@${u.telegramUsername}` : u.fullName);
+                        setTransferSearchQuery(u.phone);
                       }}
                       style={{
                         width: '100%',
@@ -568,11 +583,11 @@ export const AffiliatePage: React.FC = () => {
                     >
                       <div>
                         <div style={{ fontSize: '13px', fontWeight: 800, color: '#0f172a' }}>
-                          {u.telegramUsername ? `@${u.telegramUsername}` : u.fullName}
+                          {u.phone}
                         </div>
-                        {u.telegramUsername && (
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>{u.fullName}</div>
-                        )}
+                        <div style={{ fontSize: '11px', color: '#64748b' }}>
+                          {u.fullName}
+                        </div>
                       </div>
                       <span style={{ fontSize: '11px', fontWeight: 800, color: '#0284c7' }}>
                         {lang === 'am' ? 'ምረጥ' : 'Select'}
@@ -582,9 +597,9 @@ export const AffiliatePage: React.FC = () => {
                 </div>
               )}
 
-              {!isSearchingTransfer && transferSearchQuery.trim().replace(/^@+/, '').length >= 2 && transferResults.length === 0 && !selectedRecipient && (
+              {!isSearchingTransfer && !hasNonPhoneInput && parsedPhoneQuery.isValidPhoneQuery && transferResults.length === 0 && !selectedRecipient && (
                 <div style={{ fontSize: '12px', color: '#dc2626', fontWeight: 600, marginTop: '8px' }}>
-                  {lang === 'am' ? 'ምንም የተመዘገበ ተጫዋች አልተገኘም።' : 'No registered player found matching that username.'}
+                  {lang === 'am' ? 'በዚህ ስልክ ቁጥር የተመዘገበ ተጫዋች አልተገኘም።' : 'No registered player found with that phone number.'}
                 </div>
               )}
 
@@ -603,7 +618,7 @@ export const AffiliatePage: React.FC = () => {
                 >
                   <div>
                     <div style={{ fontSize: '12px', fontWeight: 800, color: '#065f46' }}>
-                      ✓ {selectedRecipient.telegramUsername ? `@${selectedRecipient.telegramUsername}` : selectedRecipient.fullName}
+                      ✓ {selectedRecipient.phone}
                     </div>
                     <div style={{ fontSize: '11px', color: '#047857' }}>{selectedRecipient.fullName}</div>
                   </div>

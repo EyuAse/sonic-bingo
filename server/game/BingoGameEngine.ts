@@ -14,7 +14,38 @@ const JACKPOT_TARGETS: Record<string, number> = {
 function getJackpotTargetForRoom(roomId: string): number {
   return JACKPOT_TARGETS[roomId] ?? 500;
 }
-import { findNonRepeatingNextShuffleSeed } from '../../shared/cartelaDeckShuffle.ts';
+
+/**
+ * Computes promotional Bingo winner bonuses:
+ * - +100 ETB speed bonus when won within 15 called balls (ballsDrawn <= 15)
+ * - +150 ETB full-set bonus when all 4 bought cards complete a winning pattern
+ */
+export function calculateBingoWinnerBonuses(
+  ballsDrawn: number,
+  userTickets: Array<{ cardMatrix: BingoCell[] }>,
+  drawnNumbers: number[]
+): {
+  isSpeedBonus: boolean;
+  speedBonus: number;
+  isAllFourCardsBonus: boolean;
+  allFourCardsBonus: number;
+  totalBonus: number;
+} {
+  const isSpeedBonus = ballsDrawn > 0 && ballsDrawn <= 15;
+  const speedBonus = isSpeedBonus ? 100 : 0;
+  const isAllFourCardsBonus =
+    userTickets.length === 4 &&
+    userTickets.every(t => checkWinningPattern(t.cardMatrix, drawnNumbers).isWin);
+  const allFourCardsBonus = isAllFourCardsBonus ? 150 : 0;
+
+  return {
+    isSpeedBonus,
+    speedBonus,
+    isAllFourCardsBonus,
+    allFourCardsBonus,
+    totalBonus: speedBonus + allFourCardsBonus,
+  };
+}
 import {
   type BingoCell,
   generateCardFromId,
@@ -384,7 +415,7 @@ class BingoGameEngine {
       winnerCountdown: 8,
       currentRoundId: null,
       roundNumber: 1,
-      cardShuffleSeed: findNonRepeatingNextShuffleSeed(0, () => crypto.randomInt(1, 2000000000)),
+      cardShuffleSeed: 0, // Permanent Cartela #1..#600 card numbers; only called balls shuffle
       drawnNumbers: [],
       ballSequence: [],
       currentCall: null,
@@ -780,121 +811,121 @@ class BingoGameEngine {
       // Claim tickets synchronously BEFORE awaiting DB transaction to prevent double-refund race condition
       oldRoom.tickets.delete(userId);
 
-    const cardCount = userTickets.length;
-    const oldTotalCost = cardCount * oldRoom.stakeAmount;
-    const newTotalCost = cardCount * newRoom.stakeAmount;
-    const netDifference = oldTotalCost - newTotalCost; // >0 means refund to user, <0 means user owes extra
+      const cardCount = userTickets.length;
+      const oldTotalCost = cardCount * oldRoom.stakeAmount;
+      const newTotalCost = cardCount * newRoom.stakeAmount;
+      const netDifference = oldTotalCost - newTotalCost; // >0 means refund to user, <0 means user owes extra
 
-    try {
-      await withTransaction(async (client) => {
-        if (netDifference > 0) {
-          // Refund difference (e.g. 20 -> 10 ETB: refund 10 ETB per card)
-          await client.query(
-            'UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE user_id = $2',
-            [netDifference, userId]
-          );
-          const refCode = `TRF-REF-${Date.now().toString().slice(-6)}`;
-          await client.query(
-            `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, description)
+      try {
+        await withTransaction(async (client) => {
+          if (netDifference > 0) {
+            // Refund difference (e.g. 20 -> 10 ETB: refund 10 ETB per card)
+            await client.query(
+              'UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE user_id = $2',
+              [netDifference, userId]
+            );
+            const refCode = `TRF-REF-${Date.now().toString().slice(-6)}`;
+            await client.query(
+              `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, description)
              VALUES ($1, 'refund', $2, (SELECT balance FROM wallets WHERE user_id = $1), $3, 'completed', $4)`,
-            [userId, netDifference, refCode, `Stake room transfer difference refunded: ${oldRoom.name} -> ${newRoom.name}`]
-          );
-        } else if (netDifference < 0) {
-          // Deduct difference (e.g. 10 -> 20 ETB: need 10 ETB extra per card)
-          const extraCost = Math.abs(netDifference);
-          const walletRes = await client.query(
-            'SELECT balance, bonus FROM wallets WHERE user_id = $1 FOR UPDATE',
-            [userId]
-          );
-          if (walletRes.rows.length === 0) throw new Error('Wallet not found');
+              [userId, netDifference, refCode, `Stake room transfer difference refunded: ${oldRoom.name} -> ${newRoom.name}`]
+            );
+          } else if (netDifference < 0) {
+            // Deduct difference (e.g. 10 -> 20 ETB: need 10 ETB extra per card)
+            const extraCost = Math.abs(netDifference);
+            const walletRes = await client.query(
+              'SELECT balance, bonus FROM wallets WHERE user_id = $1 FOR UPDATE',
+              [userId]
+            );
+            if (walletRes.rows.length === 0) throw new Error('Wallet not found');
 
-          const realBal = parseFloat(walletRes.rows[0].balance || '0');
-          const bonusBal = parseFloat(walletRes.rows[0].bonus || '0');
-          const totalFunds = isTargetRoom10 ? (realBal + bonusBal) : realBal;
+            const realBal = parseFloat(walletRes.rows[0].balance || '0');
+            const bonusBal = parseFloat(walletRes.rows[0].bonus || '0');
+            const totalFunds = isTargetRoom10 ? (realBal + bonusBal) : realBal;
 
-          if (totalFunds < extraCost) {
-            if (!isTargetRoom10) {
-              throw new Error(`ቦነስ በ20/50/100 ብር ክፍሎች መጫወት አይቻልም። እባክዎ ተቀማጭ ያድርጉ። / Rooms 20, 50 & 100 require Real Cash (${realBal.toFixed(2)}/${extraCost.toFixed(2)} ETB).`);
+            if (totalFunds < extraCost) {
+              if (!isTargetRoom10) {
+                throw new Error(`ቦነስ በ20/50/100 ብር ክፍሎች መጫወት አይቻልም። እባክዎ ተቀማጭ ያድርጉ። / Rooms 20, 50 & 100 require Real Cash (${realBal.toFixed(2)}/${extraCost.toFixed(2)} ETB).`);
+              }
+              throw new Error(`Insufficient funds for stake upgrade. Need ${extraCost.toFixed(2)} ETB extra.`);
             }
-            throw new Error(`Insufficient funds for stake upgrade. Need ${extraCost.toFixed(2)} ETB extra.`);
-          }
 
-          const deductFromBonus = isTargetRoom10 ? Math.min(bonusBal, extraCost) : 0;
-          const deductFromReal = extraCost - deductFromBonus;
-          const newReal = realBal - deductFromReal;
-          const newBonus = bonusBal - deductFromBonus;
+            const deductFromBonus = isTargetRoom10 ? Math.min(bonusBal, extraCost) : 0;
+            const deductFromReal = extraCost - deductFromBonus;
+            const newReal = realBal - deductFromReal;
+            const newBonus = bonusBal - deductFromBonus;
 
-          await client.query(
-            'UPDATE wallets SET balance = $1, bonus = $2, updated_at = NOW() WHERE user_id = $3',
-            [newReal, newBonus, userId]
-          );
-          const refCode = `TRF-BET-${Date.now().toString().slice(-6)}`;
-          await client.query(
-            `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, description)
+            await client.query(
+              'UPDATE wallets SET balance = $1, bonus = $2, updated_at = NOW() WHERE user_id = $3',
+              [newReal, newBonus, userId]
+            );
+            const refCode = `TRF-BET-${Date.now().toString().slice(-6)}`;
+            await client.query(
+              `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, description)
              VALUES ($1, 'bet', $2, $3, $4, 'completed', $5)`,
-            [userId, extraCost, newReal + newBonus, refCode, `Stake room transfer upgrade: ${oldRoom.name} -> ${newRoom.name}`]
-          );
-        }
-      });
+              [userId, extraCost, newReal + newBonus, refCode, `Stake room transfer upgrade: ${oldRoom.name} -> ${newRoom.name}`]
+            );
+          }
+        });
 
-      // 1. Remove from old room
-      oldRoom.tickets.delete(userId);
-      oldRoom.realPlayerCount = this.getRealCartelaCount(oldRoom);
-      const isOldR10 = oldRoom.id === 'room-10' || oldRoom.id === ARENA_ROOM_ID;
-      oldRoom.waitingForPlayers = isOldR10 ? oldRoom.tickets.size < 1 : oldRoom.tickets.size < 2;
-      this.recalculatePot(oldRoom);
-      this.broadcastRoomState(oldRoom);
+        // 1. Remove from old room
+        oldRoom.tickets.delete(userId);
+        oldRoom.realPlayerCount = this.getRealCartelaCount(oldRoom);
+        const isOldR10 = oldRoom.id === 'room-10' || oldRoom.id === ARENA_ROOM_ID;
+        oldRoom.waitingForPlayers = isOldR10 ? oldRoom.tickets.size < 1 : oldRoom.tickets.size < 2;
+        this.recalculatePot(oldRoom);
+        this.broadcastRoomState(oldRoom);
 
-      // 2. Prepare transferred tickets in new room
-      const transferredTickets: PlayerTicket[] = userTickets.map(t => ({
-        ...t,
-        betAmount: newRoom.stakeAmount,
-        socketId: socketId || t.socketId
-      }));
+        // 2. Prepare transferred tickets in new room
+        const transferredTickets: PlayerTicket[] = userTickets.map(t => ({
+          ...t,
+          betAmount: newRoom.stakeAmount,
+          socketId: socketId || t.socketId
+        }));
 
-      // 3. Register in new room
-      newRoom.tickets.set(userId, transferredTickets);
-      newRoom.realPlayerCount = this.getRealCartelaCount(newRoom);
-      const isNewR10 = newRoom.id === 'room-10' || newRoom.id === ARENA_ROOM_ID;
-      newRoom.waitingForPlayers = isNewR10 ? newRoom.tickets.size < 1 : newRoom.tickets.size < 2;
-      this.recalculatePot(newRoom);
-      this.broadcastRoomState(newRoom);
+        // 3. Register in new room
+        newRoom.tickets.set(userId, transferredTickets);
+        newRoom.realPlayerCount = this.getRealCartelaCount(newRoom);
+        const isNewR10 = newRoom.id === 'room-10' || newRoom.id === ARENA_ROOM_ID;
+        newRoom.waitingForPlayers = isNewR10 ? newRoom.tickets.size < 1 : newRoom.tickets.size < 2;
+        this.recalculatePot(newRoom);
+        this.broadcastRoomState(newRoom);
 
-      // 4. Notify new room of player joined (for lobby feed)
-      const userName = userTickets[0]?.userName || 'Player';
-      io.to(newRoom.id).emit('player_joined', {
-        userName,
-        realPlayerCount: newRoom.realPlayerCount,
-        waitingForPlayers: newRoom.waitingForPlayers,
-        countdownStarted: isNewR10 ? newRoom.tickets.size >= 1 : newRoom.tickets.size >= 2,
-        roomId: newRoom.id
-      });
-      if (newRoom.id === 'room-10') {
-        io.to(ARENA_ROOM_ID).emit('player_joined', {
+        // 4. Notify new room of player joined (for lobby feed)
+        const userName = userTickets[0]?.userName || 'Player';
+        io.to(newRoom.id).emit('player_joined', {
           userName,
           realPlayerCount: newRoom.realPlayerCount,
           waitingForPlayers: newRoom.waitingForPlayers,
           countdownStarted: isNewR10 ? newRoom.tickets.size >= 1 : newRoom.tickets.size >= 2,
-          roomId: ARENA_ROOM_ID
+          roomId: newRoom.id
         });
+        if (newRoom.id === 'room-10') {
+          io.to(ARENA_ROOM_ID).emit('player_joined', {
+            userName,
+            realPlayerCount: newRoom.realPlayerCount,
+            waitingForPlayers: newRoom.waitingForPlayers,
+            countdownStarted: isNewR10 ? newRoom.tickets.size >= 1 : newRoom.tickets.size >= 2,
+            roomId: ARENA_ROOM_ID
+          });
+        }
+
+        // 5. Broadcast wallet and stake summaries
+        io.emit('user_balance_updated', { userId });
+        io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
+
+        console.log(`🔄 [Lobby Transfer] Transferred ${cardCount} tickets for user ${userId} from ${oldRoom.name} to ${newRoom.name} (Net difference: ${netDifference} ETB)`);
+
+        return {
+          success: true,
+          tickets: transferredTickets,
+          refundedOrCharged: netDifference
+        };
+      } catch (err: any) {
+        oldRoom.tickets.set(userId, userTickets);
+        console.error('❌ [GameEngine] Error in handleTransferTicketLobby:', err);
+        return { success: false, error: err.message || 'Transfer failed' };
       }
-
-      // 5. Broadcast wallet and stake summaries
-      io.emit('user_balance_updated', { userId });
-      io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
-
-      console.log(`🔄 [Lobby Transfer] Transferred ${cardCount} tickets for user ${userId} from ${oldRoom.name} to ${newRoom.name} (Net difference: ${netDifference} ETB)`);
-
-      return {
-        success: true,
-        tickets: transferredTickets,
-        refundedOrCharged: netDifference
-      };
-    } catch (err: any) {
-      oldRoom.tickets.set(userId, userTickets);
-      console.error('❌ [GameEngine] Error in handleTransferTicketLobby:', err);
-      return { success: false, error: err.message || 'Transfer failed' };
-    }
     } finally {
       this.activeUserTicketOps.delete(userId);
     }
@@ -933,235 +964,235 @@ class BingoGameEngine {
     this.activeUserTicketOps.add(userId);
     try {
 
-    // Resolve target room based on customStake or requestedRoomId
-    let targetRoomId = requestedRoomId;
-    if (customStake === 20) targetRoomId = 'room-20';
-    else if (customStake === 50) targetRoomId = 'room-50';
-    else if (customStake === 100) targetRoomId = 'room-100';
-    else if (customStake === 10) targetRoomId = 'room-10';
+      // Resolve target room based on customStake or requestedRoomId
+      let targetRoomId = requestedRoomId;
+      if (customStake === 20) targetRoomId = 'room-20';
+      else if (customStake === 50) targetRoomId = 'room-50';
+      else if (customStake === 100) targetRoomId = 'room-100';
+      else if (customStake === 10) targetRoomId = 'room-10';
 
-    const room = this.getRoom(targetRoomId);
+      const room = this.getRoom(targetRoomId);
 
-    // 🛡️ Strict Lobby Purchase Gate: No buying or pre-buying allowed after game begins
-    if (room.phase !== 'lobby') {
-      return {
-        success: false,
-        error: 'Ticket purchases are strictly permitted only during the lobby countdown.'
-      };
-    }
-
-    const stakePerCard = room.stakeAmount;
-
-    // Determine quantity requested (1 or 2 cards)
-    let quantity = 1;
-    if (Array.isArray(requestedCartelaIds)) {
-      quantity = Math.max(1, Math.min(MAX_TICKETS_PER_PLAYER, requestedCartelaIds.length));
-    } else if (typeof requestedCartelaIds === 'number') {
-      quantity = Math.max(1, Math.min(MAX_TICKETS_PER_PLAYER, requestedCartelaIds));
-    }
-
-    // Multi-Device / Double-Click Protection: If user already has active tickets, return existing tickets without deducting balance again
-    const hasActiveLobbyTickets = room.tickets.has(userId) && (room.tickets.get(userId)?.length || 0) > 0;
-
-    if (hasActiveLobbyTickets) {
-      const existing = room.tickets.get(userId)!;
-      console.log(`🎟️ [Multi-Device/Double-Click] User ${userName} (${userId}) already has ${existing.length} tickets. Returning active cards.`);
-      return {
-        success: true,
-        tickets: existing
-      };
-    }
-
-    const totalCost = quantity * stakePerCard;
-
-    const isRoom10 = room.id === 'room-10' || room.id === ARENA_ROOM_ID;
-
-    // Phase 2: Dynamic Standby Bot Yielding (Room 10 ONLY)
-    // If a real human player specifically requested cartela(s) currently held by a standby bot,
-    // the bot yields immediately and re-rolls to an untaken number so the human gets their desired cartela.
-    if (isRoom10 && room.opponentCards && room.opponentCards.length > 0) {
-      const requestedList: number[] = Array.isArray(requestedCartelaIds)
-        ? requestedCartelaIds.slice(0, quantity)
-        : (typeof requestedCartelaIds === 'number' ? [requestedCartelaIds] : []);
-
-      for (const reqId of requestedList) {
-        if (reqId >= 1 && reqId <= TOTAL_CARTELAS) {
-          const conflictingBotIdx = room.opponentCards.findIndex(o => isStandbyBotId(o.botUserId) && o.cartelaId === reqId);
-          if (conflictingBotIdx !== -1) {
-            // Find taken IDs by real players and other bots
-            const taken = new Set<number>();
-            room.tickets.forEach(l => l.forEach(t => taken.add(t.cartelaId)));
-            if (room.nextRoundTickets) room.nextRoundTickets.forEach(l => l.forEach(t => taken.add(t.cartelaId)));
-            requestedList.forEach(id => taken.add(id));
-            room.opponentCards.forEach((o, idx) => { if (idx !== conflictingBotIdx) taken.add(o.cartelaId); });
-
-            let newBotCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
-            while (taken.has(newBotCartelaId)) {
-              newBotCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
-            }
-
-            const yieldedBot = room.opponentCards[conflictingBotIdx];
-            console.log(`🤝 [Room 10 Standby Bot Yield] Bot "${yieldedBot.opponentName}" yielded Cartela #${reqId} to human player ${userName} and re-rolled to Cartela #${newBotCartelaId}`);
-            yieldedBot.cartelaId = newBotCartelaId;
-            yieldedBot.cardMatrix = generateCardFromId(newBotCartelaId, room.cardShuffleSeed);
-          }
-        }
-      }
-    }
-
-    // Collect already assigned Cartela IDs in this room to ensure unique cards
-    const assignedIds = new Set<number>();
-    room.tickets.forEach(list => list.forEach(t => assignedIds.add(t.cartelaId)));
-    if (room.nextRoundTickets) {
-      room.nextRoundTickets.forEach(list => list.forEach(t => assignedIds.add(t.cartelaId)));
-    }
-    if (room.opponentCards && room.opponentCards.length > 0) {
-      room.opponentCards.forEach(o => assignedIds.add(o.cartelaId));
-    }
-
-    // Validate and honor requested Cartela IDs (1-600) chosen by user
-    const drawnIds: number[] = [];
-    const getNextUniqueCartelaId = (): number => {
-      let attempts = 0;
-      while (attempts < 1000) {
-        const id = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
-        if (!assignedIds.has(id) && !drawnIds.includes(id)) {
-          return id;
-        }
-        attempts++;
-      }
-      return Math.floor(1 + Math.random() * TOTAL_CARTELAS);
-    };
-
-    if (Array.isArray(requestedCartelaIds) && requestedCartelaIds.length > 0) {
-      for (let i = 0; i < quantity; i++) {
-        const reqId = requestedCartelaIds[i];
-        if (reqId && reqId >= 1 && reqId <= TOTAL_CARTELAS) {
-          if (!assignedIds.has(reqId) && !drawnIds.includes(reqId)) {
-            drawnIds.push(reqId);
-          } else {
-            // Concurrency Auto-Resolution: Requested cartela was claimed in a race condition.
-            // Automatically allocate the next available unique cartela so the player's purchase succeeds.
-            const altId = getNextUniqueCartelaId();
-            drawnIds.push(altId);
-            console.log(`🎯 [Cartela Race Resolved] Cartela #${reqId} was already taken in ${room.name}. Auto-assigned next available Cartela #${altId} to ${userName}`);
-          }
-        }
-      }
-    } else if (typeof requestedCartelaIds === 'number' && requestedCartelaIds >= 1 && requestedCartelaIds <= TOTAL_CARTELAS) {
-      if (!assignedIds.has(requestedCartelaIds)) {
-        drawnIds.push(requestedCartelaIds);
-      } else {
-        const altId = getNextUniqueCartelaId();
-        drawnIds.push(altId);
-        console.log(`🎯 [Cartela Race Resolved] Cartela #${requestedCartelaIds} was already taken in ${room.name}. Auto-assigned next available Cartela #${altId} to ${userName}`);
-      }
-    }
-
-    // Fill any remaining required card slots with unique untaken cartelas
-    while (drawnIds.length < quantity) {
-      drawnIds.push(getNextUniqueCartelaId());
-    }
-
-    try {
-      // Deduct balance atomically from Neon DB
-      const result = await withTransaction(async (client) => {
-        const walletRes = await client.query(
-          'SELECT balance, bonus FROM wallets WHERE user_id = $1 FOR UPDATE',
-          [userId]
-        );
-
-        if (walletRes.rows.length === 0) {
-          throw new Error('Wallet not found');
-        }
-
-        const allowBonus = room.id === 'room-10' || room.id === ARENA_ROOM_ID || room.id === 'default';
-        const realBal = parseFloat(walletRes.rows[0].balance || '0');
-        const bonusBal = parseFloat(walletRes.rows[0].bonus || '0');
-        const totalFunds = allowBonus ? (realBal + bonusBal) : realBal;
-
-        if (totalFunds < totalCost) {
-          if (!allowBonus) {
-            throw new Error(`ቦነስ በ20/50/100 ብር ክፍሎች መጫወት አይቻልም (በ10 ብር ክፍል ብቻ ነው)። እባክዎ ተቀማጭ ያድርጉ። / Bonus balance can only be used in the 10 ETB Room. Rooms 20, 50 & 100 require Real Cash (${realBal.toFixed(2)}/${totalCost.toFixed(2)} ETB).`);
-          }
-          throw new Error(`Insufficient funds (${totalFunds.toFixed(2)} ETB). Need ${totalCost.toFixed(2)} ETB.`);
-        }
-
-        const deductFromBonus = allowBonus ? Math.min(bonusBal, totalCost) : 0;
-        const deductFromReal = totalCost - deductFromBonus;
-
-        const newReal = realBal - deductFromReal;
-        const newBonus = bonusBal - deductFromBonus;
-
-        await client.query(
-          'UPDATE wallets SET balance = $1, bonus = $2, updated_at = NOW() WHERE user_id = $3',
-          [newReal, newBonus, userId]
-        );
-
-        const refCode = `BET-ARENA-${Date.now().toString().slice(-6)}`;
-        await client.query(
-          `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, description)
-           VALUES ($1, 'bet', $2, $3, $4, 'completed', $5)`,
-          [userId, totalCost, newReal + newBonus, refCode, `Purchased ${drawnIds.length} cartelas in ${room.name}`]
-        );
-
-        return { newReal, newBonus, deductFromReal, deductFromBonus };
-      });
-
-      // Balance broadcast to user
-      io.emit(`user_${userId}_balance`, {
-        type: 'ticket_purchased',
-        balance: result.newReal,
-        bonus: result.newBonus,
-        newBalance: result.newReal
-      });
-
-      io.emit('user_balance_updated', {
-        userId,
-        newBalance: result.newReal,
-        balance: result.newReal,
-        bonus: result.newBonus
-      });
-
-      // 🪙 Award 1.5x Coins per eligible Birr played (e.g. 50 ETB play = 75 coins)
-      coinService.awardCoinsForGameplay(
-        userId,
-        totalCost,
-        `Purchased ${drawnIds.length} cartela(s) in ${room.name} (${totalCost.toFixed(2)} ETB)`
-      ).catch(err => {
-        console.error(`❌ [CoinService Error awarding gameplay coins in ${room.id}]:`, err);
-      });
-
-      // Register tickets in memory (strictly max 2 cartelas, all paid stake)
-      const resolvedAutoPlay = typeof isAutoPlay === 'boolean'
-        ? isAutoPlay
-        : (this.playerModes.has(userId) ? this.playerModes.get(userId)! : true);
-
-      // Persist player mode preference immediately so round transitions and reconnects never overwrite it
-      this.playerModes.set(userId, resolvedAutoPlay);
-
-      let remainingCash = result.deductFromReal;
-      const playerTickets: PlayerTicket[] = drawnIds.map(id => {
-        const cardCash = Math.min(remainingCash, stakePerCard);
-        remainingCash = Number((remainingCash - cardCash).toFixed(2));
-        const cardBonus = Number((stakePerCard - cardCash).toFixed(2));
+      // 🛡️ Strict Lobby Purchase Gate: No buying or pre-buying allowed after game begins
+      if (room.phase !== 'lobby') {
         return {
-          userId,
-          userName,
-          cartelaId: id,
-          cardMatrix: generateCardFromId(id, room.cardShuffleSeed),
-          betAmount: stakePerCard,
-          socketId,
-          isBonus: !this.isDepositedUser(userId),
-          cashAmount: cardCash,
-          bonusAmount: cardBonus,
-          isAutoPlay: resolvedAutoPlay
+          success: false,
+          error: 'Ticket purchases are strictly permitted only during the lobby countdown.'
         };
-      });
+      }
 
-      // Immediately active in current lobby (purchases strictly restricted to lobby phase)
-      room.tickets.set(userId, playerTickets);
-      room.realPlayerCount = this.getRealCartelaCount(room);
+      const stakePerCard = room.stakeAmount;
+
+      // Determine quantity requested (1 or 2 cards)
+      let quantity = 1;
+      if (Array.isArray(requestedCartelaIds)) {
+        quantity = Math.max(1, Math.min(MAX_TICKETS_PER_PLAYER, requestedCartelaIds.length));
+      } else if (typeof requestedCartelaIds === 'number') {
+        quantity = Math.max(1, Math.min(MAX_TICKETS_PER_PLAYER, requestedCartelaIds));
+      }
+
+      // Multi-Device / Double-Click Protection: If user already has active tickets, return existing tickets without deducting balance again
+      const hasActiveLobbyTickets = room.tickets.has(userId) && (room.tickets.get(userId)?.length || 0) > 0;
+
+      if (hasActiveLobbyTickets) {
+        const existing = room.tickets.get(userId)!;
+        console.log(`🎟️ [Multi-Device/Double-Click] User ${userName} (${userId}) already has ${existing.length} tickets. Returning active cards.`);
+        return {
+          success: true,
+          tickets: existing
+        };
+      }
+
+      const totalCost = quantity * stakePerCard;
+
+      const isRoom10 = room.id === 'room-10' || room.id === ARENA_ROOM_ID;
+
+      // Phase 2: Dynamic Standby Bot Yielding (Room 10 ONLY)
+      // If a real human player specifically requested cartela(s) currently held by a standby bot,
+      // the bot yields immediately and re-rolls to an untaken number so the human gets their desired cartela.
+      if (isRoom10 && room.opponentCards && room.opponentCards.length > 0) {
+        const requestedList: number[] = Array.isArray(requestedCartelaIds)
+          ? requestedCartelaIds.slice(0, quantity)
+          : (typeof requestedCartelaIds === 'number' ? [requestedCartelaIds] : []);
+
+        for (const reqId of requestedList) {
+          if (reqId >= 1 && reqId <= TOTAL_CARTELAS) {
+            const conflictingBotIdx = room.opponentCards.findIndex(o => isStandbyBotId(o.botUserId) && o.cartelaId === reqId);
+            if (conflictingBotIdx !== -1) {
+              // Find taken IDs by real players and other bots
+              const taken = new Set<number>();
+              room.tickets.forEach(l => l.forEach(t => taken.add(t.cartelaId)));
+              if (room.nextRoundTickets) room.nextRoundTickets.forEach(l => l.forEach(t => taken.add(t.cartelaId)));
+              requestedList.forEach(id => taken.add(id));
+              room.opponentCards.forEach((o, idx) => { if (idx !== conflictingBotIdx) taken.add(o.cartelaId); });
+
+              let newBotCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
+              while (taken.has(newBotCartelaId)) {
+                newBotCartelaId = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
+              }
+
+              const yieldedBot = room.opponentCards[conflictingBotIdx];
+              console.log(`🤝 [Room 10 Standby Bot Yield] Bot "${yieldedBot.opponentName}" yielded Cartela #${reqId} to human player ${userName} and re-rolled to Cartela #${newBotCartelaId}`);
+              yieldedBot.cartelaId = newBotCartelaId;
+              yieldedBot.cardMatrix = generateCardFromId(newBotCartelaId, room.cardShuffleSeed);
+            }
+          }
+        }
+      }
+
+      // Collect already assigned Cartela IDs in this room to ensure unique cards
+      const assignedIds = new Set<number>();
+      room.tickets.forEach(list => list.forEach(t => assignedIds.add(t.cartelaId)));
+      if (room.nextRoundTickets) {
+        room.nextRoundTickets.forEach(list => list.forEach(t => assignedIds.add(t.cartelaId)));
+      }
+      if (room.opponentCards && room.opponentCards.length > 0) {
+        room.opponentCards.forEach(o => assignedIds.add(o.cartelaId));
+      }
+
+      // Validate and honor requested Cartela IDs (1-600) chosen by user
+      const drawnIds: number[] = [];
+      const getNextUniqueCartelaId = (): number => {
+        let attempts = 0;
+        while (attempts < 1000) {
+          const id = Math.floor(1 + Math.random() * TOTAL_CARTELAS);
+          if (!assignedIds.has(id) && !drawnIds.includes(id)) {
+            return id;
+          }
+          attempts++;
+        }
+        return Math.floor(1 + Math.random() * TOTAL_CARTELAS);
+      };
+
+      if (Array.isArray(requestedCartelaIds) && requestedCartelaIds.length > 0) {
+        for (let i = 0; i < quantity; i++) {
+          const reqId = requestedCartelaIds[i];
+          if (reqId && reqId >= 1 && reqId <= TOTAL_CARTELAS) {
+            if (!assignedIds.has(reqId) && !drawnIds.includes(reqId)) {
+              drawnIds.push(reqId);
+            } else {
+              // Concurrency Auto-Resolution: Requested cartela was claimed in a race condition.
+              // Automatically allocate the next available unique cartela so the player's purchase succeeds.
+              const altId = getNextUniqueCartelaId();
+              drawnIds.push(altId);
+              console.log(`🎯 [Cartela Race Resolved] Cartela #${reqId} was already taken in ${room.name}. Auto-assigned next available Cartela #${altId} to ${userName}`);
+            }
+          }
+        }
+      } else if (typeof requestedCartelaIds === 'number' && requestedCartelaIds >= 1 && requestedCartelaIds <= TOTAL_CARTELAS) {
+        if (!assignedIds.has(requestedCartelaIds)) {
+          drawnIds.push(requestedCartelaIds);
+        } else {
+          const altId = getNextUniqueCartelaId();
+          drawnIds.push(altId);
+          console.log(`🎯 [Cartela Race Resolved] Cartela #${requestedCartelaIds} was already taken in ${room.name}. Auto-assigned next available Cartela #${altId} to ${userName}`);
+        }
+      }
+
+      // Fill any remaining required card slots with unique untaken cartelas
+      while (drawnIds.length < quantity) {
+        drawnIds.push(getNextUniqueCartelaId());
+      }
+
+      try {
+        // Deduct balance atomically from Neon DB
+        const result = await withTransaction(async (client) => {
+          const walletRes = await client.query(
+            'SELECT balance, bonus FROM wallets WHERE user_id = $1 FOR UPDATE',
+            [userId]
+          );
+
+          if (walletRes.rows.length === 0) {
+            throw new Error('Wallet not found');
+          }
+
+          const allowBonus = room.id === 'room-10' || room.id === ARENA_ROOM_ID || room.id === 'default';
+          const realBal = parseFloat(walletRes.rows[0].balance || '0');
+          const bonusBal = parseFloat(walletRes.rows[0].bonus || '0');
+          const totalFunds = allowBonus ? (realBal + bonusBal) : realBal;
+
+          if (totalFunds < totalCost) {
+            if (!allowBonus) {
+              throw new Error(`ቦነስ በ20/50/100 ብር ክፍሎች መጫወት አይቻልም (በ10 ብር ክፍል ብቻ ነው)። እባክዎ ተቀማጭ ያድርጉ። / Bonus balance can only be used in the 10 ETB Room. Rooms 20, 50 & 100 require Real Cash (${realBal.toFixed(2)}/${totalCost.toFixed(2)} ETB).`);
+            }
+            throw new Error(`Insufficient funds (${totalFunds.toFixed(2)} ETB). Need ${totalCost.toFixed(2)} ETB.`);
+          }
+
+          const deductFromBonus = allowBonus ? Math.min(bonusBal, totalCost) : 0;
+          const deductFromReal = totalCost - deductFromBonus;
+
+          const newReal = realBal - deductFromReal;
+          const newBonus = bonusBal - deductFromBonus;
+
+          await client.query(
+            'UPDATE wallets SET balance = $1, bonus = $2, updated_at = NOW() WHERE user_id = $3',
+            [newReal, newBonus, userId]
+          );
+
+          const refCode = `BET-ARENA-${Date.now().toString().slice(-6)}`;
+          await client.query(
+            `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, description)
+           VALUES ($1, 'bet', $2, $3, $4, 'completed', $5)`,
+            [userId, totalCost, newReal + newBonus, refCode, `Purchased ${drawnIds.length} cartelas in ${room.name}`]
+          );
+
+          return { newReal, newBonus, deductFromReal, deductFromBonus };
+        });
+
+        // Balance broadcast to user
+        io.emit(`user_${userId}_balance`, {
+          type: 'ticket_purchased',
+          balance: result.newReal,
+          bonus: result.newBonus,
+          newBalance: result.newReal
+        });
+
+        io.emit('user_balance_updated', {
+          userId,
+          newBalance: result.newReal,
+          balance: result.newReal,
+          bonus: result.newBonus
+        });
+
+        // 🪙 Award 1.5x Coins per eligible Birr played (e.g. 50 ETB play = 75 coins)
+        coinService.awardCoinsForGameplay(
+          userId,
+          totalCost,
+          `Purchased ${drawnIds.length} cartela(s) in ${room.name} (${totalCost.toFixed(2)} ETB)`
+        ).catch(err => {
+          console.error(`❌ [CoinService Error awarding gameplay coins in ${room.id}]:`, err);
+        });
+
+        // Register tickets in memory (strictly max 2 cartelas, all paid stake)
+        const resolvedAutoPlay = typeof isAutoPlay === 'boolean'
+          ? isAutoPlay
+          : (this.playerModes.has(userId) ? this.playerModes.get(userId)! : true);
+
+        // Persist player mode preference immediately so round transitions and reconnects never overwrite it
+        this.playerModes.set(userId, resolvedAutoPlay);
+
+        let remainingCash = result.deductFromReal;
+        const playerTickets: PlayerTicket[] = drawnIds.map(id => {
+          const cardCash = Math.min(remainingCash, stakePerCard);
+          remainingCash = Number((remainingCash - cardCash).toFixed(2));
+          const cardBonus = Number((stakePerCard - cardCash).toFixed(2));
+          return {
+            userId,
+            userName,
+            cartelaId: id,
+            cardMatrix: generateCardFromId(id, room.cardShuffleSeed),
+            betAmount: stakePerCard,
+            socketId,
+            isBonus: !this.isDepositedUser(userId),
+            cashAmount: cardCash,
+            bonusAmount: cardBonus,
+            isAutoPlay: resolvedAutoPlay
+          };
+        });
+
+        // Immediately active in current lobby (purchases strictly restricted to lobby phase)
+        room.tickets.set(userId, playerTickets);
+        room.realPlayerCount = this.getRealCartelaCount(room);
         const isRoom10 = room.id === 'room-10' || room.id === ARENA_ROOM_ID;
         room.waitingForPlayers = isRoom10 ? room.tickets.size < 1 : room.tickets.size < 2;
         if (isRoom10) {
@@ -1190,19 +1221,19 @@ class BingoGameEngine {
           });
         }
 
-      io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
+        io.emit('stake_rooms_summary', this.getStakeRoomsSummary());
 
-      const isPreBuy = false;
+        const isPreBuy = false;
 
-      return {
-        success: true,
-        preBoughtForNextRound: isPreBuy,
-        tickets: playerTickets,
-        remainingBalance: result.newReal + result.newBonus
-      };
-    } catch (error: any) {
-      return { success: false, error: error.message || 'Ticket purchase failed' };
-    }
+        return {
+          success: true,
+          preBoughtForNextRound: isPreBuy,
+          tickets: playerTickets,
+          remainingBalance: result.newReal + result.newBonus
+        };
+      } catch (error: any) {
+        return { success: false, error: error.message || 'Ticket purchase failed' };
+      }
     } finally {
       this.activeUserTicketOps.delete(userId);
     }
@@ -2598,7 +2629,61 @@ class BingoGameEngine {
   }
 
   /**
-   * Fallback Best Card Finder: Guarantees a win resolution if balls reach round safety cap (Ball 26)
+   * Returns true if any manual-mode real player completed a winning pattern on the active ball.
+   */
+  private hasManualClaimCandidate(room: GameRoomState): boolean {
+    const currentNum = room.currentCall?.num || room.drawnNumbers[room.drawnNumbers.length - 1];
+    if (typeof currentNum !== 'number' || currentNum <= 0) return false;
+
+    for (const [uid, tList] of room.tickets.entries()) {
+      const regAuto = this.playerModes.get(uid);
+      for (const t of tList) {
+        const isAuto = (regAuto !== undefined ? regAuto : t.isAutoPlay) === true && t.isAutoPlay === true;
+        if (!isAuto) {
+          const wins = getAllWinningPatterns(t.cardMatrix, room.drawnNumbers);
+          if (wins.some(w => w.numbers.includes(currentNum))) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Holds a 4.2s claim window (with ball broadcast paused) when an active manual player also completed
+   * a pattern on the current ball; otherwise concludes the round immediately.
+   */
+  private async holdManualClaimWindowOrResolve(
+    room: GameRoomState,
+    winners: Array<{
+      userId?: string;
+      userName: string;
+      cartelaId: number;
+      isReal: boolean;
+      winningPattern: string;
+      winningIndices: number[];
+    }>,
+    logPrefix: string
+  ): Promise<void> {
+    if (this.hasManualClaimCandidate(room)) {
+      const currentNum = room.currentCall?.num || room.drawnNumbers[room.drawnNumbers.length - 1];
+      room.isHoldingClaimWindow = true;
+      console.log(`⏱️ [${logPrefix}] Winner ready on ball ${currentNum}, but manual player also completed a line! Holding 4.2s claim window for room ${room.id}...`);
+      setTimeout(async () => {
+        room.isHoldingClaimWindow = false;
+        if (room.mode === 'active' && !room.winResult) {
+          await this.processRoundVictory(room, winners);
+        }
+      }, 4200);
+      return;
+    }
+
+    await this.processRoundVictory(room, winners);
+  }
+
+  /**
+   * Fallback Best Card Finder: Only returns cards with an actual completed winning pattern.
    */
   private findBestCardForFallbackWin(room: GameRoomState) {
     let bestTicket: {
@@ -2618,6 +2703,7 @@ class BingoGameEngine {
         const isEligibleAuto = (registeredAuto !== undefined ? registeredAuto : t.isAutoPlay) === true && t.isAutoPlay === true;
         if (!isEligibleAuto) continue;
         const winCheck = checkWinningPattern(t.cardMatrix, room.drawnNumbers);
+        if (!winCheck.isWin) continue;
         const matches = t.cardMatrix.filter(c => typeof c.val === 'number' && room.drawnNumbers.includes(c.val)).length;
         if (!bestTicket || matches > bestTicket.matchCount) {
           bestTicket = {
@@ -2626,7 +2712,7 @@ class BingoGameEngine {
             cartelaId: t.cartelaId,
             isReal: true,
             winningPattern: winCheck.winningPattern || 'Bingo Line',
-            winningIndices: winCheck.winningIndices || [0, 1, 2, 3, 4],
+            winningIndices: winCheck.winningIndices || [],
             matchCount: matches
           };
         }
@@ -2634,14 +2720,18 @@ class BingoGameEngine {
     }
 
     if (!bestTicket && room.tickets.size === 0 && room.opponentCards.length > 0) {
-      const opp = room.opponentCards[0];
-      return {
-        userName: opp.opponentName,
-        cartelaId: opp.cartelaId,
-        isReal: false,
-        winningPattern: 'Bingo Line',
-        winningIndices: [0, 1, 2, 3, 4]
-      };
+      for (const opp of room.opponentCards) {
+        const winCheck = checkWinningPattern(opp.cardMatrix, room.drawnNumbers);
+        if (winCheck.isWin) {
+          return {
+            userName: opp.opponentName,
+            cartelaId: opp.cartelaId,
+            isReal: false,
+            winningPattern: winCheck.winningPattern || 'Bingo Line',
+            winningIndices: winCheck.winningIndices || []
+          };
+        }
+      }
     }
 
     return bestTicket;
@@ -2740,8 +2830,8 @@ class BingoGameEngine {
         const room = this.rooms.get(roomId);
         if (!room) continue;
 
-        // Audio & Visual Isolation: Skip rooms that have already won or are concluding victory!
-        if (room.phase === 'winner' || room.isProcessingVictory || room.winResult) {
+        // Audio & Visual Isolation: Skip rooms that have already won, are concluding victory, or are holding a manual claim window!
+        if (room.phase === 'winner' || room.isProcessingVictory || room.winResult || room.isHoldingClaimWindow) {
           continue;
         }
 
@@ -2778,7 +2868,7 @@ class BingoGameEngine {
         }
 
         const evalThreshold = room.targetFinishBall || 15;
-        if (room.drawnNumbers.length >= evalThreshold) {
+        if (room.drawnNumbers.length >= 4) {
           const winningCards: Array<{
             userId?: string;
             userName: string;
@@ -2812,8 +2902,8 @@ class BingoGameEngine {
             }
           }
 
-          // Check Bot Opponent cards in this house (only if no real player won on this ball)
-          if (winningCards.length === 0) {
+          // Check Bot Opponent cards in this house (only once evalThreshold is reached and no real player won on this ball)
+          if (winningCards.length === 0 && room.drawnNumbers.length >= evalThreshold) {
             const isRoom10 = room.id === 'room-10' || room.id === ARENA_ROOM_ID || room.id === 'default';
             if (isRoom10) {
               // Room 10 ONLY: Standby bots represent the platform and must NEVER dilute the advertised Derash
@@ -2869,39 +2959,7 @@ class BingoGameEngine {
           }
 
           if (winningCards.length > 0) {
-            // Simultaneous Win Check: Did any active Manual player ALSO complete a winning pattern on this ball?
-            const currentNum = room.currentCall?.num || room.drawnNumbers[room.drawnNumbers.length - 1];
-            let hasEligibleManualPlayer = false;
-
-            for (const [uid, tList] of room.tickets.entries()) {
-              const regAuto = this.playerModes.get(uid);
-              for (const t of tList) {
-                const isAuto = (regAuto !== undefined ? regAuto : t.isAutoPlay) === true && t.isAutoPlay === true;
-                if (!isAuto) {
-                  const wins = getAllWinningPatterns(t.cardMatrix, room.drawnNumbers);
-                  if (wins.some(w => w.numbers.includes(currentNum))) {
-                    hasEligibleManualPlayer = true;
-                    break;
-                  }
-                }
-              }
-              if (hasEligibleManualPlayer) break;
-            }
-
-            if (hasEligibleManualPlayer) {
-              // Industry standard: Pause room ball drawing and hold a 4.2s claim window
-              // so the manual player has the full ball call interval to click BINGO for a fair Split Pot.
-              room.isHoldingClaimWindow = true;
-              console.log(`⏱️ [Claim Window] Auto player won on ball ${currentNum}, but manual player also completed a line! Holding 4.2s claim window for room ${room.id}...`);
-              setTimeout(async () => {
-                room.isHoldingClaimWindow = false;
-                if (room.mode === 'active' && !room.winResult) {
-                  await this.processRoundVictory(room, winningCards);
-                }
-              }, 4200);
-            } else {
-              await this.processRoundVictory(room, winningCards);
-            }
+            await this.holdManualClaimWindowOrResolve(room, winningCards, 'Claim Window');
           }
         }
       }
@@ -2982,7 +3040,7 @@ class BingoGameEngine {
 
         if (extendedWinners.length > 0) {
           console.log(`🎉 [Extended Draw] Winner found on Ball #${room.drawnNumbers.length} in ${room.id}: ${extendedWinners[0].userName} (Cartela #${extendedWinners[0].cartelaId})`);
-          await this.processRoundVictory(room, extendedWinners);
+          await this.holdManualClaimWindowOrResolve(room, extendedWinners, 'Extended Draw Claim Window');
         }
       }
 
@@ -3000,11 +3058,11 @@ class BingoGameEngine {
         // Safety Guarantee: Force-complete any lingering active house that reached ball 26
         for (const roomId of STAKE_ROOM_IDS) {
           const r = this.rooms.get(roomId);
-          if (r && r.mode === 'active' && !r.winResult) {
+          if (r && r.mode === 'active' && !r.winResult && !r.isHoldingClaimWindow && !r.isProcessingVictory) {
             const fallbackWinner = this.findBestCardForFallbackWin(r);
             if (fallbackWinner) {
-              await this.processRoundVictory(r, [fallbackWinner]);
-            } else if (r.tickets.size > 0) {
+              await this.holdManualClaimWindowOrResolve(r, [fallbackWinner], 'Ball 26 Fallback');
+            } else if (r.tickets.size > 0 || r.opponentCards.length > 0) {
               // EXTENDED DRAW: Real players are active — keep drawing until someone wins naturally
               console.log(`🔄 [Extended Draw] House ${r.id} has ${r.tickets.size} active player(s) but no winner by Ball 26. Continuing ball draw...`);
               // Don't set winResult, don't end the room — the ball loop continues
@@ -3181,22 +3239,19 @@ class BingoGameEngine {
       const distinctWinningUsers = Array.from(realWinnersByUser.keys());
       const winnerCount = distinctWinningUsers.length;
 
-      // Speed bonus for < 10 calls (Customer Rule):
-      const isSpeedBonus = ballsDrawn < 10;
-      const speedBonusPerWinner = isSpeedBonus ? 100 : 0;
-
       let primaryUserPayout = 0;
       let displayWinnerPayout = totalCombinedPot;
 
-      // 1. Credit all winning real players atomically via Neon PostgreSQL
+      // 1. Credit all winning real players atomically via Neon PostgreSQL (with <= 15 call +100 ETB & All-4-Cards +150 ETB bonuses)
       if (realWinnersByUser.size > 0) {
         try {
           await withTransaction(async (client) => {
             for (const [userId, userWinningCards] of realWinnersByUser.entries()) {
               const userTickets = room.tickets.get(userId) || [];
               const userIndex = distinctWinningUsers.indexOf(userId);
+              const bonusBreakdown = calculateBingoWinnerBonuses(ballsDrawn, userTickets, room.drawnNumbers);
 
-              // Calculate total payout: regular net pot share + progressive jackpot share (if hit) + speed bonus
+              // Calculate total payout: regular net pot share + progressive jackpot share (if hit) + speed/4-card bonuses
               let normalWin = 0;
               let userJackpotShare = 0;
 
@@ -3218,7 +3273,7 @@ class BingoGameEngine {
                 userJackpotShare = isJackpotHit ? Math.floor(totalJackpotAwarded / winnerCount) : 0;
               }
 
-              const userTotalWin = normalWin + userJackpotShare + speedBonusPerWinner;
+              const userTotalWin = normalWin + userJackpotShare + bonusBreakdown.totalBonus;
 
               primaryUserPayout = userTotalWin;
               displayWinnerPayout = userTotalWin;
@@ -3243,12 +3298,13 @@ class BingoGameEngine {
                 const winningCardIds = userWinningCards.map(w => `#${w.cartelaId}`).join(', ');
                 const firstTicket = userTickets.find(t => t.cartelaId === userWinningCards[0].cartelaId);
                 const ticketStake = firstTicket?.betAmount || room.stakeAmount;
+                const bonusTags = `${bonusBreakdown.speedBonus > 0 ? ' [Speed Bonus: +100 ETB for <= 15 calls!]' : ''}${bonusBreakdown.allFourCardsBonus > 0 ? ' [All 4 Cards Bonus: +150 ETB!]' : ''}`;
 
                 const description = isJackpotHit
-                  ? `🔥 PROGRESSIVE JACKPOT (${totalJackpotAwarded} ETB) + Bingo Winner (${userWinningCards.length} cards, ${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds}) [${normalWin} ETB Bingo + ${userJackpotShare} ETB Jackpot Hit!]${speedBonusPerWinner > 0 ? ' [Speed Bonus: +100 ETB for < 10 calls!]' : ''}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`
+                  ? `🔥 PROGRESSIVE JACKPOT (${totalJackpotAwarded} ETB) + Bingo Winner (${userWinningCards.length} cards, ${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds}) [${normalWin} ETB Bingo + ${userJackpotShare} ETB Jackpot Hit!]${bonusTags}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`
                   : isSplit
-                    ? `Split Pot Winner (${userIndex === 0 ? '64%' : '36%'}, ${userWinningCards.length} of ${totalWinningCards} cards, ${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds})${speedBonusPerWinner > 0 ? ' [Speed Bonus: +100 ETB for < 10 calls!]' : ''}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`
-                    : `Bingo Solo Winner (${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds})${speedBonusPerWinner > 0 ? ' [Speed Bonus: +100 ETB for < 10 calls!]' : ''}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`;
+                    ? `Split Pot Winner (${userIndex === 0 ? '64%' : '36%'}, ${userWinningCards.length} of ${totalWinningCards} cards, ${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds})${bonusTags}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`
+                    : `Bingo Solo Winner (${ticketStake} ETB Stake) in ${room.name} (Cartela ${winningCardIds})${bonusTags}${isOffline ? ' [Protected Offline Auto-Claim]' : ''}`;
 
                 await client.query(
                   `INSERT INTO wallet_transactions (user_id, type, amount, balance_after, reference_code, status, payment_method, description)
@@ -3525,11 +3581,11 @@ class BingoGameEngine {
       const isBotSoloWinInRoom10 = isRoom10 && botWinners.length > 0 && realWinners.length === 0;
       const effectiveIsSplit = isBotSoloWinInRoom10 ? false : isSplit;
       const effectiveCoWinners = isBotSoloWinInRoom10 ? [] : (isSplit ? externalCoWinners : []);
-      const effectiveShare = isBotSoloWinInRoom10 
-        ? (netPayout + totalJackpotAwarded) 
+      const effectiveShare = isBotSoloWinInRoom10
+        ? (netPayout + totalJackpotAwarded)
         : (isSplit ? (realWinnersByUser.size === 2 ? Math.floor(totalCombinedPot * 0.64) : Math.floor(totalCombinedPot / (realWinnersByUser.size || 2))) : displayWinnerPayout);
-      const effectiveWinnerPayout = isBotSoloWinInRoom10 
-        ? (netPayout + totalJackpotAwarded) 
+      const effectiveWinnerPayout = isBotSoloWinInRoom10
+        ? (netPayout + totalJackpotAwarded)
         : displayWinnerPayout;
 
       const winResult = {
@@ -3844,7 +3900,7 @@ class BingoGameEngine {
           const room = this.rooms.get(roomId);
           if (!room) continue;
           room.roundNumber += 1;
-          room.cardShuffleSeed = findNonRepeatingNextShuffleSeed(room.cardShuffleSeed, () => crypto.randomInt(1, 2000000000));
+          room.cardShuffleSeed = 0; // Keep Cartela #1..#600 numbers permanent across rounds
           room.tickets.clear();
         }
         this.startMasterLobbyTimer();
@@ -3889,12 +3945,12 @@ class BingoGameEngine {
       r.drawnNumbers = [];
       r.currentCall = null;
       r.winResult = null;
-      r.cardShuffleSeed = findNonRepeatingNextShuffleSeed(r.cardShuffleSeed, () => crypto.randomInt(1, 2000000000));
+      r.cardShuffleSeed = 0; // Keep Cartela #1..#600 numbers permanent across rounds
     } else {
       for (const rId of STAKE_ROOM_IDS) {
         const rm = this.rooms.get(rId);
         if (rm) {
-          rm.cardShuffleSeed = findNonRepeatingNextShuffleSeed(rm.cardShuffleSeed, () => crypto.randomInt(1, 2000000000));
+          rm.cardShuffleSeed = 0;
         }
       }
     }

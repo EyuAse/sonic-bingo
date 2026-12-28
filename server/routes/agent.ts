@@ -6,6 +6,7 @@ import { io } from '../io.ts';
 import { coinService } from '../services/coinService.ts';
 import { buildPlayerSearchCondition, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
 import { telegramBotService } from '../services/telegramBotService.ts';
+import { buildStrictPhoneSearchSql } from '../../shared/phoneUtils.ts';
 
 function escapeHtml(value: string): string {
   return value
@@ -3643,19 +3644,19 @@ router.post('/change-password', requireAgent, handlePasswordUpdate);
 
 /**
  * GET /api/agent/transfer/search-users?q=...
- * Search registered players by name, Telegram @username, or Ethiopian phone (+251 / 09 / 07)
+ * Search registered players strictly by their registered Ethiopian phone number (+251 / 09 / 07)
  * for Agent Share Wallet / Transfer Fund.
  */
 router.get('/transfer/search-users', requireAgent, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const agentUserId = req.user!.id;
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    if (rawQ.replace(/^@+/, '').length < 2) {
-      return res.json({ success: true, users: [] });
-    }
 
     const params: any[] = [agentUserId];
-    const searchSql = buildPlayerSearchCondition(rawQ, params, 'u', false);
+    const phoneFilter = buildStrictPhoneSearchSql(rawQ, params, 'u');
+    if (!phoneFilter.isValid) {
+      return res.json({ success: true, users: [] });
+    }
 
     const result = await query(
       `SELECT u.id, u.full_name, u.phone, u.telegram_username
@@ -3664,8 +3665,10 @@ router.get('/transfer/search-users', requireAgent, async (req: AuthenticatedRequ
          AND u.role = 'player'
          AND (u.is_bot IS NULL OR u.is_bot = false)
          AND COALESCE(u.full_name, '') NOT LIKE 'Synthetic%'
-         AND ${searchSql}
-       ORDER BY u.created_at DESC
+         AND ${phoneFilter.sql}
+       ORDER BY
+         ${phoneFilter.canonicalExact ? `CASE WHEN TRIM(u.phone) = $${params.push(phoneFilter.canonicalExact)} THEN 0 ELSE 1 END,` : ''}
+         u.created_at DESC
        LIMIT 10`,
       params
     );
@@ -3675,7 +3678,7 @@ router.get('/transfer/search-users', requireAgent, async (req: AuthenticatedRequ
       users: result.rows.map(r => ({
         id: r.id,
         fullName: r.full_name || 'Player',
-        phone: r.phone || '—',
+        phone: String(r.phone || '').trim(),
         telegramUsername: r.telegram_username || null
       }))
     });
@@ -3737,15 +3740,19 @@ router.post('/transfer', requireAgent, async (req: AuthenticatedRequest, res: Re
         throw new Error(`Insufficient agent wallet balance (${agentBal.toFixed(2)} ETB). Need ${numAmount.toFixed(2)} ETB.`);
       }
 
-      // 2. Verify recipient player exists
+      // 2. Verify recipient player exists with a registered phone number
       const recUserRes = await client.query(
-        `SELECT id, full_name, telegram_username, telegram_id FROM users WHERE id = $1 AND role = 'player' AND (is_bot IS NULL OR is_bot = false)`,
+        `SELECT id, full_name, phone, telegram_username, telegram_id FROM users WHERE id = $1 AND role = 'player' AND (is_bot IS NULL OR is_bot = false)`,
         [recipientId]
       );
       if (recUserRes.rows.length === 0) {
         throw new Error('Recipient player account not found');
       }
       const recipient = recUserRes.rows[0];
+      const registeredPhone = String(recipient.phone || '').trim();
+      if (!registeredPhone) {
+        throw new Error('Recipient player must have a registered phone number to receive transfers');
+      }
 
       // 3. Lock recipient wallet
       const recWalletRes = await client.query(
@@ -3777,7 +3784,7 @@ router.post('/transfer', requireAgent, async (req: AuthenticatedRequest, res: Re
       await client.query(
         `INSERT INTO fund_transfers (sender_id, recipient_id, recipient_username, amount, credited_wallet, status)
          VALUES ($1, $2, $3, $4, 'bonus_balance', 'completed')`,
-        [agentUserId, recipientId, cleanRecipientUsername, numAmount]
+        [agentUserId, recipientId, registeredPhone, numAmount]
       );
 
       await client.query(

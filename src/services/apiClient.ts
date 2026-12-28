@@ -487,12 +487,12 @@ export const apiClient = {
       });
       return handleResponse<{
         success: boolean;
-        users: Array<{ id: string; fullName: string; telegramUsername: string | null }>;
+        users: Array<{ id: string; fullName: string; phone: string; telegramUsername: string | null }>;
         error?: string;
       }>(res);
     },
 
-    async transferFunds(payload: { recipientId: string; amount: number }) {
+    async transferFunds(payload: { recipientId?: string; recipientPhone?: string; amount: number }) {
       const res = await fetch(`${API_BASE}/wallet/transfer`, {
         method: 'POST',
         headers: {
