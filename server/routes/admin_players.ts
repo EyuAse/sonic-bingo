@@ -3,7 +3,33 @@ import { query } from '../db.ts';
 import { requireAdmin, AuthenticatedRequest, markUserSuspended, markUserActive } from '../middleware/auth.ts';
 import { TelegramBotService } from '../services/telegramBotService.ts';
 import { io } from '../io.ts';
-import { realPlayerSql, buildPlayerSearchCondition } from '../utils/adminFilters.ts';
+import { realPlayerSql, buildPlayerSearchCondition, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
+
+function parseManualAdjustmentDescription(description: string, amount: number): {
+  actionType: 'Credit' | 'Debit';
+  walletType: 'Withdrawable' | 'Bonus';
+  reason: string;
+  note: string;
+} {
+  const raw = String(description || '').trim();
+  const match = raw.match(/^Manual admin\s+(credit|debit)\s*\((Withdrawable|Bonus)\):\s*([^.]*)\.\s*(.*)$/i);
+  if (match) {
+    const dir = match[1].toLowerCase() === 'debit' ? 'Debit' : 'Credit';
+    const walletType = match[2].toLowerCase() === 'bonus' ? 'Bonus' : 'Withdrawable';
+    return {
+      actionType: dir,
+      walletType,
+      reason: match[3]?.trim() || 'Correction',
+      note: match[4]?.trim() || ''
+    };
+  }
+  return {
+    actionType: amount < 0 ? 'Debit' : 'Credit',
+    walletType: /bonus/i.test(raw) ? 'Bonus' : 'Withdrawable',
+    reason: 'Adjustment',
+    note: raw
+  };
+}
 
 export const adminPlayersRouter = Router();
 
@@ -225,6 +251,180 @@ adminPlayersRouter.get('/', requireAdmin, async (req: AuthenticatedRequest, res:
   } catch (error: any) {
     console.error('❌ [Admin Players Directory Error]:', error);
     return res.status(500).json({ success: false, error: 'Failed to retrieve players' });
+  }
+});
+
+/**
+ * 2b. GET /api/admin/players/adjustments-history
+ * Strictly scoped audit log of Manual Player Balance Adjustments with Reason & Note
+ * (Excludes DB scripts, agent floats ADJ-FLT-*, affiliate/player transfers TRF-*, and clawbacks)
+ */
+adminPlayersRouter.get('/adjustments-history', requireAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const page = Math.max(parseInt(req.query.page as string, 10) || 1, 1);
+    const limit = Math.min(Math.max(parseInt(req.query.limit as string, 10) || 50, 1), 100);
+    const offset = (page - 1) * limit;
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const direction = typeof req.query.direction === 'string' ? req.query.direction.trim().toLowerCase() : 'all';
+    const period = typeof req.query.period === 'string' ? req.query.period.trim().toLowerCase() : 'all';
+
+    const baseConditions: string[] = [
+      "wt.type = 'admin_adjustment'",
+      "wt.reference_code ~ '^ADJ-[0-9]+-[0-9]+$'",
+      "wt.description ILIKE 'Manual admin %'",
+      "COALESCE(u.is_bot, false) = false"
+    ];
+
+    const conditions = [...baseConditions];
+    const params: any[] = [];
+
+    if (direction === 'credit') {
+      conditions.push('wt.amount > 0');
+    } else if (direction === 'debit') {
+      conditions.push('wt.amount < 0');
+    }
+
+    if (period && period !== 'all') {
+      const bounds = resolveEatPeriodBounds(period);
+      params.push(bounds.startIso, bounds.endIso);
+      conditions.push(`wt.created_at >= $${params.length - 1} AND wt.created_at <= $${params.length}`);
+    }
+
+    if (search) {
+      const playerCond = buildPlayerSearchCondition(search, params, 'u', true);
+      params.push(`%${search}%`);
+      const txIdx = params.length;
+      conditions.push(`(${playerCond} OR wt.reference_code ILIKE $${txIdx} OR wt.description ILIKE $${txIdx})`);
+    }
+
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
+
+    const todayBounds = resolveEatPeriodBounds('today');
+    const kpiParams = [...params, todayBounds.startIso, todayBounds.endIso];
+    const todayStartIdx = kpiParams.length - 1;
+    const todayEndIdx = kpiParams.length;
+
+    const kpiRes = await query(`
+      SELECT
+        COUNT(*)::int as total_count,
+        COUNT(DISTINCT wt.user_id)::int as distinct_players,
+        COALESCE(SUM(CASE WHEN wt.amount > 0 THEN wt.amount ELSE 0 END), 0)::numeric(14,2) as credits_amount,
+        COUNT(*) FILTER (WHERE wt.amount > 0)::int as credits_count,
+        COALESCE(SUM(CASE WHEN wt.amount < 0 THEN ABS(wt.amount) ELSE 0 END), 0)::numeric(14,2) as debits_amount,
+        COUNT(*) FILTER (WHERE wt.amount < 0)::int as debits_count,
+        COALESCE(SUM(CASE WHEN wt.amount > 0 AND wt.created_at >= $${todayStartIdx} AND wt.created_at <= $${todayEndIdx} THEN wt.amount ELSE 0 END), 0)::numeric(14,2) as today_credits_amount,
+        COUNT(*) FILTER (WHERE wt.amount > 0 AND wt.created_at >= $${todayStartIdx} AND wt.created_at <= $${todayEndIdx})::int as today_credits_count
+      FROM wallet_transactions wt
+      JOIN users u ON wt.user_id = u.id
+      ${whereClause}
+    `, kpiParams);
+
+    const kRow = kpiRes.rows[0] || {};
+    const totalCount = parseInt(kRow.total_count || '0', 10);
+    const totalCreditsAmount = parseFloat(kRow.credits_amount || '0');
+    const totalDebitsAmount = parseFloat(kRow.debits_amount || '0');
+
+    const limitIdx = params.length + 1;
+    const offsetIdx = params.length + 2;
+
+    const rowsRes = await query(`
+      SELECT
+        wt.id,
+        wt.user_id,
+        wt.amount,
+        wt.balance_after,
+        wt.reference_code,
+        wt.description,
+        wt.created_at,
+        TO_CHAR(wt.created_at AT TIME ZONE 'Africa/Addis_Ababa', 'YYYY-MM-DD HH24:MI:SS') as eat_time,
+        u.full_name as player_name,
+        u.phone as player_phone,
+        u.telegram_username,
+        u.public_id,
+        COALESCE(u.status, 'active') as player_status,
+        COALESCE(w.balance, 0) as current_balance,
+        COALESCE(w.bonus, 0) as current_bonus,
+        COALESCE(dep.total_deposited, 0) as total_deposited,
+        COALESCE(wd.total_withdrawn, 0) as total_approved_withdrawn,
+        COALESCE(pal.performed_by, 'Admin') as performed_by
+      FROM wallet_transactions wt
+      JOIN users u ON wt.user_id = u.id
+      LEFT JOIN wallets w ON w.user_id = u.id
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(SUM(amount), 0) as total_deposited
+        FROM wallet_transactions
+        WHERE user_id = u.id AND type = 'deposit' AND status = 'completed'
+      ) dep ON true
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(SUM(amount), 0) as total_withdrawn
+        FROM withdrawal_requests
+        WHERE user_id = u.id AND status = 'approved'
+      ) wd ON true
+      LEFT JOIN LATERAL (
+        SELECT performed_by
+        FROM player_audit_logs
+        WHERE user_id = wt.user_id
+          AND action = 'Balance adjusted'
+          AND ABS(EXTRACT(EPOCH FROM (created_at - wt.created_at))) <= 10
+        ORDER BY ABS(EXTRACT(EPOCH FROM (created_at - wt.created_at))) ASC
+        LIMIT 1
+      ) pal ON true
+      ${whereClause}
+      ORDER BY wt.created_at DESC, wt.id DESC
+      LIMIT $${limitIdx} OFFSET $${offsetIdx}
+    `, [...params, limit, offset]);
+
+    const adjustments = rowsRes.rows.map(r => {
+      const signedAmount = parseFloat(r.amount || '0');
+      const parsed = parseManualAdjustmentDescription(r.description, signedAmount);
+      return {
+        id: r.id,
+        userId: r.user_id,
+        playerName: r.player_name || 'Player',
+        playerPhone: r.player_phone || '',
+        telegramUsername: r.telegram_username || undefined,
+        publicId: r.public_id ? Number(r.public_id) : undefined,
+        playerStatus: r.player_status || 'active',
+        actionType: parsed.actionType,
+        walletType: parsed.walletType,
+        amount: Math.abs(signedAmount),
+        signedAmount,
+        balanceAfter: parseFloat(r.balance_after || '0'),
+        currentBalance: parseFloat(r.current_balance || '0'),
+        currentBonus: parseFloat(r.current_bonus || '0'),
+        totalDeposited: parseFloat(r.total_deposited || '0'),
+        totalApprovedWithdrawn: parseFloat(r.total_approved_withdrawn || '0'),
+        reason: parsed.reason,
+        note: parsed.note,
+        description: r.description || '',
+        referenceCode: r.reference_code || '',
+        performedBy: r.performed_by || 'Admin',
+        eatTime: r.eat_time || '',
+        createdAt: r.created_at
+      };
+    });
+
+    return res.json({
+      success: true,
+      adjustments,
+      kpis: {
+        totalCreditsAmount,
+        totalCreditsCount: parseInt(kRow.credits_count || '0', 10),
+        totalDebitsAmount,
+        totalDebitsCount: parseInt(kRow.debits_count || '0', 10),
+        netAdjustment: Number((totalCreditsAmount - totalDebitsAmount).toFixed(2)),
+        todayCreditsAmount: parseFloat(kRow.today_credits_amount || '0'),
+        todayCreditsCount: parseInt(kRow.today_credits_count || '0', 10),
+        distinctPlayersCount: parseInt(kRow.distinct_players || '0', 10)
+      },
+      totalCount,
+      page,
+      limit,
+      totalPages: Math.ceil(totalCount / limit) || 1
+    });
+  } catch (error: any) {
+    console.error('❌ [Admin Adjustments History Error]:', error);
+    return res.status(500).json({ success: false, error: 'Failed to retrieve manual adjustments history' });
   }
 });
 
@@ -827,7 +1027,10 @@ adminPlayersRouter.post('/:id/adjust-balance', requireAdmin, async (req: Authent
       `Manual admin ${type.toLowerCase()} (${wlLabel}): ${reason}. ${note.trim()}`
     ]);
 
-    // Record audit log
+    // Record audit log (preserving VARCHAR(100) constraint)
+    const rawIp = String(req.headers['x-forwarded-for'] || req.ip || '').split(',')[0].trim() || 'unknown';
+    const actorLabel = String(req.user?.fullName || req.user?.phone || 'Admin').trim();
+    const performedBy = `${actorLabel} • ${rawIp}`.slice(0, 100);
     await query(`
       INSERT INTO player_audit_logs (user_id, action, details, performed_by)
       VALUES ($1, $2, $3, $4)
@@ -835,7 +1038,7 @@ adminPlayersRouter.post('/:id/adjust-balance', requireAdmin, async (req: Authent
       id,
       'Balance adjusted',
       `${type} ${numAmount.toFixed(2)} ETB (${wlLabel}): ${reason}. ${note.trim()}`,
-      'Admin'
+      performedBy
     ]);
 
     // Query user profile for Telegram notification & ID normalization

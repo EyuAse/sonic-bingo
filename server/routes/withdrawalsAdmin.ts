@@ -46,7 +46,8 @@ ensureWithdrawalColumns().catch(() => {});
 
 const JWT_SECRET = process.env.JWT_SECRET || 'sonic_bingo_super_secret_production_key_2026_et';
 const WITHDRAWAL_ADMIN_PIN = process.env.WITHDRAWAL_ADMIN_PIN || '5678';
-const SUPER_ADMIN_PIN = process.env.ADMIN_PIN || '1234';
+const RAW_SUPER_ADMIN_ENV = (process.env.ADMIN_PASSWORD || process.env.ADMIN_PIN || '').trim();
+const SUPER_ADMIN_PIN = RAW_SUPER_ADMIN_ENV && RAW_SUPER_ADMIN_ENV !== '1234' ? RAW_SUPER_ADMIN_ENV : 'sonicad123';
 
 export interface WithdrawalAdminUser {
   role: 'withdrawal_admin' | 'admin';
@@ -108,7 +109,7 @@ router.post('/login', async (req: Request, res: Response) => {
     }
 
     const isWithdrawalOfficer = cleanPin === dbOfficerPin || cleanPin === WITHDRAWAL_ADMIN_PIN;
-    const isSuperAdmin = cleanPin === SUPER_ADMIN_PIN;
+    const isSuperAdmin = cleanPin !== '1234' && cleanPin === SUPER_ADMIN_PIN;
 
     if (!isWithdrawalOfficer && !isSuperAdmin) {
       return res.status(401).json({ success: false, error: 'Invalid Security PIN. Access denied.' });
@@ -118,7 +119,7 @@ router.post('/login', async (req: Request, res: Response) => {
     const name = isSuperAdmin ? 'Super Admin' : 'Withdrawal Officer';
 
     const token = jwt.sign(
-      { role, name, desk: 'withdrawals' },
+      { role, name, desk: 'withdrawals', ...(isSuperAdmin ? { adminSessionVersion: 2 } : {}) },
       JWT_SECRET,
       { expiresIn: '12h' }
     );

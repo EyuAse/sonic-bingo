@@ -7,6 +7,7 @@ import { DashboardOverview } from '../components/admin/DashboardOverview.tsx';
 import { CashflowDesk } from '../components/admin/CashflowDesk.tsx';
 import { CashierDesk } from '../components/admin/CashierDesk.tsx';
 import { PlayerAccountsDesk } from '../components/admin/PlayerAccountsDesk.tsx';
+import { AccountAdjustmentsDesk } from '../components/admin/AccountAdjustmentsDesk.tsx';
 import { CartelasDesk } from '../components/admin/CartelasDesk.tsx';
 import { BingoAdminDesk } from '../components/admin/BingoAdminDesk.tsx';
 import { JackpotAnalyticsDesk } from '../components/admin/JackpotAnalyticsDesk.tsx';
@@ -39,6 +40,7 @@ const TAB_TITLES: Record<AdminTab, string> = {
   cashflow: '📈 Cashflow & Treasury',
   cashier: '🛡️ P2P Cashier',
   users: '👥 Players',
+  'player-adjustments': '🛡️ Account Adjustments',
   'bot-engine': '🎚️ Bot Engine (0-50)',
   'bot-players': '🤖 Bot Player Accounts',
   cartelas: '🗂️ 600 Cards',
@@ -86,6 +88,7 @@ export const AdminPage: React.FC = () => {
     activeTab === 'affiliates-rules' ||
     activeTab === 'affiliates-reports' ||
     activeTab === 'users' ||
+    activeTab === 'player-adjustments' ||
     activeTab === 'coins' ||
     activeTab === 'agent-recharges' ||
     activeTab === 'agent-payouts' ||
@@ -307,6 +310,9 @@ export const AdminPage: React.FC = () => {
 
           {/* TAB 3: PLAYER ACCOUNTS & WALLETS DIRECTORY */}
           {activeTab === 'users' && <PlayerAccountsDesk />}
+
+          {/* TAB 3b: MANUAL ACCOUNT ADJUSTMENTS AUDIT LOG */}
+          {activeTab === 'player-adjustments' && <AccountAdjustmentsDesk />}
 
           {/* TAB 5b: ROOM 10 DYNAMIC BOT ENGINE (0-50) */}
           {activeTab === 'bot-engine' && <BotEngineControllerDesk />}

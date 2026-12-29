@@ -81,10 +81,8 @@ interface AdminContextType {
   setBrandName: (name: string) => void;
   isAuthenticated: boolean;
   adminToken: string;
-  loginAdmin: (pin: string) => boolean;
+  loginAdmin: (password: string) => Promise<boolean>;
   logoutAdmin: () => void;
-  adminPin: string;
-  setAdminPin: (pin: string) => void;
 
   // Sidebar state
   isSidebarCollapsed: boolean;
@@ -278,10 +276,14 @@ const generate600Cartelas = (): CartelaCard[] => {
 
 export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [brandName, setBrandName] = useState<string>('Sonic Bingo');
-  const [adminPin, setAdminPin] = useState<string>('1234');
+  const [adminToken, setAdminToken] = useState<string>(() => {
+    if (typeof window === 'undefined') return '';
+    return localStorage.getItem('sonic_admin_token') || '';
+  });
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return sessionStorage.getItem('sonic_admin_auth') === 'true' || sessionStorage.getItem('lomibingo_admin_auth') === 'true';
+    if (typeof window === 'undefined') return false;
+    return Boolean(localStorage.getItem('sonic_admin_token'));
   });
 
   // 20% System Lock (House Commission) Default
@@ -621,18 +623,22 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   }, []);
 
   useEffect(() => {
-    // Auto-login with backend if admin session exists
-    if (sessionStorage.getItem('sonic_admin_auth') === 'true' || sessionStorage.getItem('lomibingo_admin_auth') === 'true') {
-      apiClient.auth.adminLogin('1234')
-        .then(() => {
-          refreshAdminData();
-          refreshBotConfig();
-        })
-        .catch(() => {});
-    } else {
-      refreshAdminData();
-      refreshBotConfig();
+    const handleUnauthorized = () => {
+      setAdminToken('');
+      setIsAuthenticated(false);
+    };
+    window.addEventListener('sonic_admin_unauthorized', handleUnauthorized);
+    return () => window.removeEventListener('sonic_admin_unauthorized', handleUnauthorized);
+  }, []);
+
+  useEffect(() => {
+    const hasToken = typeof window !== 'undefined' && Boolean(localStorage.getItem('sonic_admin_token'));
+    if (!isAuthenticated || !hasToken) {
+      return;
     }
+
+    refreshAdminData();
+    refreshBotConfig();
 
     // 1. Listen to real-time events on Socket.IO
     const socket = socketService.connect();
@@ -672,25 +678,31 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       socket.off('withdrawal_status_updated', handleAdminEvent);
       socket.off('bot_config_updated', handleBotConfigUpdated);
     };
-  }, [refreshAdminData]);
+  }, [isAuthenticated, refreshAdminData]);
 
   const toggleSidebar = () => setIsSidebarCollapsed(prev => !prev);
 
-  const loginAdmin = (pin: string): boolean => {
-    if (pin === adminPin || pin === '1234') {
-      setIsAuthenticated(true);
-      sessionStorage.setItem('sonic_admin_auth', 'true');
-      sessionStorage.setItem('lomibingo_admin_auth', 'true');
-      apiClient.auth.adminLogin(pin)
-        .then(() => refreshAdminData())
-        .catch(err => console.warn('Admin backend login notice:', err));
-      return true;
+  const loginAdmin = async (password: string): Promise<boolean> => {
+    try {
+      const cleanPass = String(password || '').trim();
+      if (!cleanPass) return false;
+      const data = await apiClient.auth.adminLogin(cleanPass);
+      if (data?.success && data?.token) {
+        sessionStorage.setItem('sonic_admin_auth', 'true');
+        sessionStorage.setItem('lomibingo_admin_auth', 'true');
+        setAdminToken(data.token);
+        setIsAuthenticated(true);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
     }
-    return false;
   };
 
   const logoutAdmin = () => {
     setIsAuthenticated(false);
+    setAdminToken('');
     sessionStorage.removeItem('sonic_admin_auth');
     sessionStorage.removeItem('lomibingo_admin_auth');
     localStorage.removeItem('sonic_admin_token');
@@ -750,11 +762,6 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     if (!tx) return;
 
     try {
-      // Ensure valid admin token
-      try {
-        await apiClient.auth.adminLogin('1234');
-      } catch {}
-
       if (tx.type === 'deposit') {
         await apiClient.admin.approveDeposit(id);
       } else {
@@ -780,10 +787,6 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     if (!tx) return;
 
     try {
-      try {
-        await apiClient.auth.adminLogin('1234');
-      } catch {}
-
       if (tx.type === 'deposit') {
         await apiClient.admin.rejectDeposit(id, note);
       } else {
@@ -873,11 +876,9 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         brandName,
         setBrandName,
         isAuthenticated,
-        adminToken: (typeof window !== 'undefined' ? localStorage.getItem('sonic_admin_token') : null) || '1234',
+        adminToken,
         loginAdmin,
         logoutAdmin,
-        adminPin,
-        setAdminPin,
         isSidebarCollapsed,
         toggleSidebar,
         houseCommissionEnabled,

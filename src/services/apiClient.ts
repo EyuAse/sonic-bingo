@@ -38,9 +38,21 @@ async function safeParseJson<T = any>(res: Response): Promise<T> {
   }
 }
 
-async function handleResponse<T>(res: Response): Promise<T> {
-  if (res.status === 401 && typeof window !== 'undefined') {
+function clearAdminSessionOnUnauthorized(url?: string) {
+  if (typeof window === 'undefined') return;
+  const targetUrl = url || '';
+  const isAdminApi = /\/admin/i.test(targetUrl) && !targetUrl.includes('/admin-login') && !targetUrl.includes('/withdrawals-admin');
+  if (isAdminApi && localStorage.getItem('sonic_admin_token')) {
     localStorage.removeItem('sonic_admin_token');
+    sessionStorage.removeItem('sonic_admin_auth');
+    sessionStorage.removeItem('lomibingo_admin_auth');
+    window.dispatchEvent(new Event('sonic_admin_unauthorized'));
+  }
+}
+
+async function handleResponse<T>(res: Response): Promise<T> {
+  if (res.status === 401) {
+    clearAdminSessionOnUnauthorized(res.url);
   }
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
@@ -66,8 +78,8 @@ async function fetchWithRetry(
   for (let i = 0; i < retries; i++) {
     try {
       const res = await fetch(url, options);
-      if (res.status === 401 && typeof window !== 'undefined') {
-        localStorage.removeItem('sonic_admin_token');
+      if (res.status === 401) {
+        clearAdminSessionOnUnauthorized(res.url || url);
       }
       if (retryTransientStatuses && (res.status === 429 || res.status === 502 || res.status === 503) && i < retries - 1) {
         await new Promise(r => setTimeout(r, delayMs * Math.pow(2, i)));
@@ -86,21 +98,7 @@ async function fetchWithRetry(
 
 export async function getAdminAuthHeader(): Promise<Record<string, string>> {
   if (typeof window === 'undefined') return {};
-  let token = localStorage.getItem('sonic_admin_token');
-  if (!token) {
-    try {
-      const res = await fetch(`${API_BASE}/auth/admin-login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: '1234' })
-      });
-      const data = await safeParseJson<any>(res);
-      if (data.token) {
-        token = data.token;
-        localStorage.setItem('sonic_admin_token', data.token);
-      }
-    } catch { }
-  }
+  const token = localStorage.getItem('sonic_admin_token');
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
@@ -210,11 +208,11 @@ export const apiClient = {
 
   // 1. Authentication Endpoints
   auth: {
-    async adminLogin(pin: string) {
+    async adminLogin(password: string) {
       const res = await fetchWithRetry(`${API_BASE}/auth/admin-login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin })
+        body: JSON.stringify({ password, pin: password })
       });
 
       const data = await handleResponse<{
@@ -988,6 +986,79 @@ export const apiClient = {
         }));
       }
       return data;
+    },
+
+    async getPlayerAdjustmentsHistory(params?: {
+      search?: string;
+      direction?: 'all' | 'credit' | 'debit';
+      period?: 'today' | 'yesterday' | '7d' | '30d' | 'all';
+      page?: number;
+      limit?: number;
+    }) {
+      const adminHeaders = await getAdminAuthHeader();
+      const query = new URLSearchParams();
+      if (params?.search && params.search.trim()) query.set('search', params.search.trim());
+      if (params?.direction && params.direction !== 'all') query.set('direction', params.direction);
+      if (params?.period && params.period !== 'all') query.set('period', params.period);
+      if (params?.page) query.set('page', String(params.page));
+      if (params?.limit) query.set('limit', String(params.limit));
+      const qs = query.toString() ? `?${query.toString()}` : '';
+
+      const res = await fetch(`${API_BASE}/admin/players/adjustments-history${qs}`, {
+        headers: { ...adminHeaders }
+      });
+      return handleResponse<{
+        success: boolean;
+        adjustments: Array<{
+          id: string;
+          userId: string;
+          playerName: string;
+          playerPhone: string;
+          telegramUsername?: string;
+          publicId?: number;
+          playerStatus: string;
+          actionType: 'Credit' | 'Debit';
+          walletType: 'Withdrawable' | 'Bonus';
+          amount: number;
+          signedAmount: number;
+          balanceAfter: number;
+          currentBalance: number;
+          currentBonus: number;
+          totalDeposited: number;
+          totalApprovedWithdrawn: number;
+          reason: string;
+          note: string;
+          description: string;
+          referenceCode: string;
+          performedBy: string;
+          eatTime: string;
+          createdAt: string;
+        }>;
+        kpis: {
+          totalCreditsAmount: number;
+          totalCreditsCount: number;
+          totalDebitsAmount: number;
+          totalDebitsCount: number;
+          netAdjustment: number;
+          todayCreditsAmount: number;
+          todayCreditsCount: number;
+          distinctPlayersCount: number;
+        };
+        totalCount: number;
+        page: number;
+        limit: number;
+        totalPages: number;
+      }>(res);
+    },
+
+    async updatePlayerStatus(playerId: string, status: 'active' | 'suspended', reason?: string) {
+      const adminHeaders = await getAdminAuthHeader();
+      const res = await fetch(`${API_BASE}/admin/players/${encodeURIComponent(playerId)}/status`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...adminHeaders },
+        body: JSON.stringify({ status, reason: reason || '', notify: false })
+      });
+      return handleResponse<{ success: boolean; status?: string; message?: string }>(res);
     },
 
     async getDeposits() {

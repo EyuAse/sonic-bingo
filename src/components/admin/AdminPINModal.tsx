@@ -3,49 +3,34 @@ import { useAdmin } from '../../context/AdminContext.tsx';
 import { useApp } from '../../context/AppContext.tsx';
 
 export const AdminPINModal: React.FC = () => {
-  const { loginAdmin, brandName } = useAdmin();
+  const { loginAdmin } = useAdmin();
   const { switchPage, showToast } = useApp();
-  const [pin, setPin] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState(false);
-
-  const handleKeyPress = (num: string) => {
-    if (pin.length < 6) {
-      const newPin = pin + num;
-      setPin(newPin);
-      setError(false);
-      if (newPin.length === 4) {
-        // Auto-check on 4 digits
-        if (loginAdmin(newPin)) {
-          showToast('🔓 Admin Portal Unlocked');
-        } else {
-          setError(true);
-        }
-      }
-    }
-  };
-
-  const handleBackspace = () => {
-    setPin(prev => prev.slice(0, -1));
-    setError(false);
-  };
-
-  const handleClear = () => {
-    setPin('');
-    setError(false);
-  };
 
   const handleBackToGame = () => {
     window.location.hash = '';
     switchPage('games');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loginAdmin(pin)) {
-      showToast('🔓 Admin Portal Unlocked');
-    } else {
-      setError(true);
-      showToast('❌ Incorrect PIN');
+    if (!password.trim() || isSubmitting) return;
+
+    setIsSubmitting(true);
+    setError(false);
+    try {
+      const ok = await loginAdmin(password);
+      if (ok) {
+        showToast('🔓 Admin Portal Unlocked');
+      } else {
+        setError(true);
+        showToast('❌ Incorrect Admin password');
+      }
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -62,56 +47,76 @@ export const AdminPINModal: React.FC = () => {
           <span className="pin-portal-badge">PRIVATE ADMIN PORTAL</span>
         </div>
 
-        <p className="pin-prompt">Enter Security Master PIN to access system controls</p>
+        <p className="pin-prompt">Enter Admin Security Password to access system controls</p>
 
-        {/* PIN Indicators */}
-        <div className={`pin-dots-row ${error ? 'shake-error' : ''}`}>
-          {[0, 1, 2, 3].map(idx => (
-            <div
-              key={idx}
-              className={`pin-dot ${idx < pin.length ? 'filled' : ''} ${error ? 'dot-error' : ''}`}
-            ></div>
-          ))}
-        </div>
-
-        {error && <p className="pin-error-text">⚠️ Invalid Admin PIN. Try default: 1234</p>}
-
-        {/* Numeric Keypad */}
-        <div className="pin-keypad">
-          {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(digit => (
-            <button
-              key={digit}
-              type="button"
-              className="pin-key-btn"
-              onClick={() => handleKeyPress(digit)}
-            >
-              {digit}
-            </button>
-          ))}
-          <button type="button" className="pin-key-btn key-action" onClick={handleClear}>
-            C
-          </button>
-          <button type="button" className="pin-key-btn" onClick={() => handleKeyPress('0')}>
-            0
-          </button>
-          <button type="button" className="pin-key-btn key-action" onClick={handleBackspace}>
-            <i className="fa-solid fa-delete-left"></i>
-          </button>
-        </div>
-
-        <div className="pin-actions-row">
-          <button type="button" className="btn-pin-cancel" onClick={handleBackToGame}>
-            <i className="fa-solid fa-arrow-left"></i> Exit to Games
-          </button>
-          <button
-            type="button"
-            className="btn-pin-unlock"
-            disabled={pin.length < 4}
-            onClick={handleSubmit}
+        <form onSubmit={handleSubmit}>
+          <div
+            className={error ? 'shake-error' : ''}
+            style={{
+              position: 'relative',
+              marginBottom: '16px'
+            }}
           >
-            <i className="fa-solid fa-lock-open"></i> Unlock
-          </button>
-        </div>
+            <input
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError(false);
+              }}
+              placeholder="Enter Admin Security Password"
+              autoComplete="current-password"
+              autoFocus
+              style={{
+                width: '100%',
+                padding: '13px 44px 13px 16px',
+                borderRadius: '12px',
+                border: error ? '1.5px solid #ef4444' : '1.5px solid #cbd5e1',
+                background: '#1e293b',
+                color: '#f8fafc',
+                fontSize: '0.95rem',
+                fontWeight: 600,
+                outline: 'none',
+                boxSizing: 'border-box'
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword(prev => !prev)}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              style={{
+                position: 'absolute',
+                right: '12px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                background: 'transparent',
+                border: 'none',
+                color: '#94a3b8',
+                cursor: 'pointer',
+                fontSize: '1rem',
+                padding: '4px'
+              }}
+            >
+              <i className={`fa-solid ${showPassword ? 'fa-eye-slash' : 'fa-eye'}`}></i>
+            </button>
+          </div>
+
+          {error && <p className="pin-error-text">⚠️ Invalid Admin password</p>}
+
+          <div className="pin-actions-row">
+            <button type="button" className="btn-pin-cancel" onClick={handleBackToGame}>
+              <i className="fa-solid fa-arrow-left"></i> Exit to Games
+            </button>
+            <button
+              type="submit"
+              className="btn-pin-unlock"
+              disabled={!password.trim() || isSubmitting}
+            >
+              <i className={`fa-solid ${isSubmitting ? 'fa-spinner fa-spin' : 'fa-lock-open'}`}></i>{' '}
+              {isSubmitting ? 'Verifying...' : 'Unlock'}
+            </button>
+          </div>
+        </form>
 
         <div className="pin-footer-hint">
           <span>Protected by Sonic Bingo Engine V3 Security</span>

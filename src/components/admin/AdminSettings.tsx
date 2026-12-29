@@ -6,8 +6,6 @@ export const AdminSettings: React.FC = () => {
   const {
     brandName,
     setBrandName,
-    adminPin,
-    setAdminPin,
     houseCommissionEnabled,
     setHouseCommissionEnabled,
     commissionRate,
@@ -28,9 +26,6 @@ export const AdminSettings: React.FC = () => {
   const { showToast } = useApp();
 
   const [editBrand, setEditBrand] = useState(brandName || 'Sonic Bingo');
-  const [newPin, setNewPin] = useState(adminPin || '1234');
-  const [confirmPin, setConfirmPin] = useState('');
-  const [showPinChange, setShowPinChange] = useState(false);
 
   const realPlayerWinRate = Math.max(0, 100 - ownerWinTarget - botWinRate);
 
@@ -42,22 +37,6 @@ export const AdminSettings: React.FC = () => {
     }
     setBrandName(editBrand.trim());
     showToast(`✓ Brand Name updated to "${editBrand.trim()}"`);
-  };
-
-  const handleSavePin = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newPin.length < 4) {
-      showToast('⚠️ PIN must be at least 4 digits');
-      return;
-    }
-    if (newPin !== confirmPin) {
-      showToast('⚠️ PIN confirmation does not match');
-      return;
-    }
-    setAdminPin(newPin);
-    setShowPinChange(false);
-    setConfirmPin('');
-    showToast('✓ Admin Security PIN updated successfully');
   };
 
   return (
@@ -475,61 +454,17 @@ export const AdminSettings: React.FC = () => {
               </div>
             </form>
 
-            {/* Admin PIN Update */}
+            {/* Admin Security Password Status */}
             <div className="settings-control-row">
               <div className="control-left-meta">
                 <div className="control-title-row">
-                  <strong className="control-title">Admin Access PIN</strong>
-                  <span className="control-val-pill purple">•••• (Encrypted)</span>
+                  <strong className="control-title">Admin Security Password</strong>
+                  <span className="control-val-pill purple">Server-Managed (Encrypted)</span>
                 </div>
                 <p className="control-desc">
-                  Security PIN required to unlock and access the administration console.
+                  Verified server-side via environment security configuration to protect balance adjustments and treasury actions.
                 </p>
               </div>
-
-              {!showPinChange ? (
-                <button
-                  type="button"
-                  className="btn-settings-outline"
-                  onClick={() => setShowPinChange(true)}
-                >
-                  <i className="fa-solid fa-key"></i>
-                  <span>Change PIN</span>
-                </button>
-              ) : (
-                <form onSubmit={handleSavePin} className="pin-change-form">
-                  <div className="pin-inputs-row">
-                    <input
-                      type="password"
-                      placeholder="New 4-digit PIN"
-                      value={newPin}
-                      maxLength={6}
-                      onChange={e => setNewPin(e.target.value)}
-                      className="settings-text-input pin"
-                    />
-                    <input
-                      type="password"
-                      placeholder="Confirm PIN"
-                      value={confirmPin}
-                      maxLength={6}
-                      onChange={e => setConfirmPin(e.target.value)}
-                      className="settings-text-input pin"
-                    />
-                  </div>
-                  <div className="pin-buttons-row">
-                    <button type="submit" className="btn-settings-save">
-                      Update
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-settings-cancel"
-                      onClick={() => setShowPinChange(false)}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              )}
             </div>
           </div>
         </div>

@@ -7,6 +7,7 @@ export type AdminTab =
   | 'cashflow'
   | 'cashier'
   | 'users'
+  | 'player-adjustments'
   | 'bot-engine'
   | 'bot-players'
   | 'bingo-dashboard'
@@ -124,6 +125,11 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
           id: 'users',
           label: 'Player Accounts',
           badge: totalUsersCount || users.length || 7
+        },
+        {
+          id: 'player-adjustments',
+          label: 'Account Adjustments',
+          statusTag: 'Audit'
         }
       ]
     },

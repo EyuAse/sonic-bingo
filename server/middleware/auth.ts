@@ -4,6 +4,8 @@ import { query } from '../db.ts';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'lomi_bingo_super_secret_production_key_2026_et';
 
+export const ADMIN_SESSION_VERSION = 2;
+
 export interface AuthUser {
   id: string;
   telegramId?: number;
@@ -13,6 +15,7 @@ export interface AuthUser {
   role: 'player' | 'cashier' | 'admin' | 'agent';
   status?: string;
   suspendReason?: string;
+  adminSessionVersion?: number;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -135,6 +138,9 @@ export function requireAdmin(req: AuthenticatedRequest, res: Response, next: Nex
   requireAuth(req, res, () => {
     if (req.user?.role !== 'admin' && req.user?.role !== 'cashier') {
       return res.status(403).json({ success: false, error: 'Access denied: Admin/Cashier privilege required.' });
+    }
+    if (req.user?.role === 'admin' && req.user?.adminSessionVersion !== ADMIN_SESSION_VERSION) {
+      return res.status(401).json({ success: false, error: 'Admin session expired. Please log in again.' });
     }
     next();
   });

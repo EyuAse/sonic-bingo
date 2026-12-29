@@ -1,9 +1,32 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { query, withTransaction } from '../db.ts';
-import { generateToken, requireAuth, AuthenticatedRequest, markUserSuspended, markUserActive } from '../middleware/auth.ts';
+import {
+  ADMIN_SESSION_VERSION,
+  generateToken,
+  requireAuth,
+  AuthenticatedRequest,
+  markUserSuspended,
+  markUserActive
+} from '../middleware/auth.ts';
 import { io } from '../io.ts';
+
+function matchesAdminSecret(input: string, expected: string): boolean {
+  if (!input || !expected) return false;
+  const h1 = crypto.createHash('sha256').update(input, 'utf8').digest();
+  const h2 = crypto.createHash('sha256').update(expected, 'utf8').digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+function getConfiguredAdminSecret(): string {
+  const envVal = (process.env.ADMIN_PASSWORD || process.env.ADMIN_PIN || '').trim();
+  if (envVal && envVal !== '1234') {
+    return envVal;
+  }
+  return 'sonicad123';
+}
 
 const router = Router();
 
@@ -31,18 +54,20 @@ function normalizeEthiopianPhone(rawPhone?: string | null): { canonical: string 
 }
 
 /**
- * Admin Cashier PIN Authentication
- * Authenticates with PIN (default 1234) and returns an official Admin JWT token
+ * Admin Security Password Authentication
+ * Authenticates via server ADMIN_PASSWORD/ADMIN_PIN (rejects legacy '1234' PIN) and returns an official Admin JWT token
  */
 router.post('/admin-login', async (req, res) => {
   try {
-    const { pin } = req.body;
-    if (!pin) {
-      return res.status(400).json({ success: false, error: 'Admin PIN is required' });
+    const rawSecret = req.body?.password ?? req.body?.pin;
+    const secret = typeof rawSecret === 'string' ? rawSecret.trim() : String(rawSecret || '').trim();
+    if (!secret) {
+      return res.status(400).json({ success: false, error: 'Admin password is required' });
     }
 
-    if (pin !== '1234' && pin !== process.env.ADMIN_PIN) {
-      return res.status(401).json({ success: false, error: 'Invalid Admin PIN.' });
+    const expectedSecret = getConfiguredAdminSecret();
+    if (secret === '1234' || !matchesAdminSecret(secret, expectedSecret)) {
+      return res.status(401).json({ success: false, error: 'Incorrect Admin password' });
     }
 
     // Find or create the Admin Cashier account
@@ -50,12 +75,12 @@ router.post('/admin-login', async (req, res) => {
     let adminRow = adminRes.rows[0];
 
     if (!adminRow) {
-      const hashedPin = await bcrypt.hash('1234', 10);
+      const hashedSecret = await bcrypt.hash(expectedSecret, 10);
       const newAdmin = await query(
         `INSERT INTO users (phone, full_name, pin_hash, role, status)
          VALUES ('0998983344', 'Mekonen Woldekidane (Cashier)', $1, 'admin', 'active')
          RETURNING *`,
-        [hashedPin]
+        [hashedSecret]
       );
       adminRow = newAdmin.rows[0];
     }
@@ -64,7 +89,8 @@ router.post('/admin-login', async (req, res) => {
       id: adminRow.id,
       phone: adminRow.phone,
       fullName: adminRow.full_name,
-      role: 'admin' as const
+      role: 'admin' as const,
+      adminSessionVersion: ADMIN_SESSION_VERSION
     };
 
     const token = generateToken(authUser);
