@@ -1,6 +1,7 @@
 import { query, withTransaction } from '../db.ts';
 import { io } from '../io.ts';
 import { coinService } from '../services/coinService.ts';
+import { creditFirstDepositReferralReward } from '../services/referralRewardHelper.ts';
 
 export interface AutoApproveResult {
   success: boolean;
@@ -249,47 +250,20 @@ export async function executeAgentDepositApproval(
         console.warn('⚠️ Coin award notice:', cErr);
       }
 
-      // 7. Check if this is the player's first deposit (Referral bonus: 10% of first deposit strictly for recruiter)
+      // 7. Check if this is the player's first deposit (one-time referral reward)
       const playerUserRes = await client.query(
-        `SELECT has_deposited, referred_by, agent_id FROM users WHERE id = $1 FOR UPDATE`,
+        `SELECT has_deposited, referred_by, agent_id, affiliate_id FROM users WHERE id = $1 FOR UPDATE`,
         [playerId]
       );
-      const isFirstDeposit = !playerUserRes.rows[0]?.has_deposited;
-      const playerAgentRecruiterId = playerUserRes.rows[0]?.agent_id;
-      const playerReferrerId = playerUserRes.rows[0]?.referred_by;
-
-      if (isFirstDeposit) {
-        const referralBonusEarned = Math.round(depositAmount * 0.10 * 100) / 100;
-
-        if (playerAgentRecruiterId) {
-          // Credit recruiting agent who referred the player via invite link
-          await client.query(
-            `UPDATE agent_profiles 
-             SET commission_balance = COALESCE(commission_balance, 0.00) + $1, 
-                 updated_at = NOW() 
-             WHERE id = $2`,
-            [referralBonusEarned, playerAgentRecruiterId]
-          );
-          await client.query(
-            `INSERT INTO agent_commissions 
-              (agent_id, source_type, source_id, amount, commission_rate, commission_earned)
-             VALUES ($1, 'referral_bonus', $2, $3, 10.0, $4)`,
-            [playerAgentRecruiterId, depReq.id, depositAmount, referralBonusEarned]
-          );
-        } else if (playerReferrerId) {
-          // Credit peer player wallet
-          await client.query(
-            `UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE user_id = $2`,
-            [referralBonusEarned, playerReferrerId]
-          );
-          await client.query(
-            `INSERT INTO wallet_transactions 
-              (user_id, type, amount, balance_after, reference_code, status, payment_method, description)
-             VALUES ($1, 'referral_bonus', $2, (SELECT balance FROM wallets WHERE user_id = $1), $3, 'completed', 'bonus', '10% Referral Bonus on friend first deposit')`,
-            [playerReferrerId, referralBonusEarned, `REF-${Date.now().toString().slice(-6)}`]
-          );
-        }
-      }
+      await creditFirstDepositReferralReward(client, {
+        playerId,
+        depositAmount,
+        hasDeposited: Boolean(playerUserRes.rows[0]?.has_deposited),
+        agentRecruiterId: playerUserRes.rows[0]?.agent_id,
+        referrerId: playerUserRes.rows[0]?.referred_by,
+        affiliateId: playerUserRes.rows[0]?.affiliate_id,
+        agentSourceId: depReq.id
+      });
 
       // 8. Mark player verified (DO NOT set or overwrite agent_id!)
       await client.query(

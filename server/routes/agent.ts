@@ -6,6 +6,7 @@ import { io } from '../io.ts';
 import { coinService } from '../services/coinService.ts';
 import { buildPlayerSearchCondition, resolveEatPeriodBounds } from '../utils/adminFilters.ts';
 import { telegramBotService } from '../services/telegramBotService.ts';
+import { creditFirstDepositReferralReward } from '../services/referralRewardHelper.ts';
 import { buildStrictPhoneSearchSql } from '../../shared/phoneUtils.ts';
 
 function escapeHtml(value: string): string {
@@ -666,7 +667,7 @@ router.post('/deposit-for-player', requireAgent, async (req: AuthenticatedReques
       let playerRes;
       if (playerId) {
         playerRes = await client.query(
-          `SELECT u.id, u.full_name, u.phone, u.telegram_username, u.agent_id, 
+          `SELECT u.id, u.full_name, u.phone, u.telegram_username, u.agent_id, u.has_deposited, u.referred_by, u.affiliate_id,
                   COALESCE(w.balance, 0) as balance, w.id as wallet_id
            FROM users u
            LEFT JOIN wallets w ON u.id = w.user_id
@@ -675,7 +676,7 @@ router.post('/deposit-for-player', requireAgent, async (req: AuthenticatedReques
         );
       } else if (cleanPhone) {
         playerRes = await client.query(
-          `SELECT u.id, u.full_name, u.phone, u.telegram_username, u.agent_id, 
+          `SELECT u.id, u.full_name, u.phone, u.telegram_username, u.agent_id, u.has_deposited, u.referred_by, u.affiliate_id,
                   COALESCE(w.balance, 0) as balance, w.id as wallet_id
            FROM users u
            LEFT JOIN wallets w ON u.id = w.user_id
@@ -684,7 +685,7 @@ router.post('/deposit-for-player', requireAgent, async (req: AuthenticatedReques
         );
       } else if (cleanUsername) {
         playerRes = await client.query(
-          `SELECT u.id, u.full_name, u.phone, u.telegram_username, u.agent_id, 
+          `SELECT u.id, u.full_name, u.phone, u.telegram_username, u.agent_id, u.has_deposited, u.referred_by, u.affiliate_id,
                   COALESCE(w.balance, 0) as balance, w.id as wallet_id
            FROM users u
            LEFT JOIN wallets w ON u.id = w.user_id
@@ -715,41 +716,17 @@ router.post('/deposit-for-player', requireAgent, async (req: AuthenticatedReques
         [newAgentBal, agent.id]
       );
 
-      // 3b. Check first deposit referral bonus (Customer Rule: Referrers receive 10% of first deposit)
-      const isFirstDeposit = !player.has_deposited;
-      const playerAgentRecruiterId = player.agent_id;
-      const playerReferrerId = player.referred_by;
-
-      let referralBonusEarned = 0;
-      if (isFirstDeposit) {
-        referralBonusEarned = Math.round(numAmount * 0.10 * 100) / 100;
-
-        if (playerAgentRecruiterId) {
-          await client.query(
-            `UPDATE agent_profiles 
-             SET commission_balance = COALESCE(commission_balance, 0.00) + $1, updated_at = NOW() 
-             WHERE id = $2`,
-            [referralBonusEarned, playerAgentRecruiterId]
-          );
-          await client.query(
-            `INSERT INTO agent_commissions 
-              (agent_id, source_type, source_id, amount, commission_rate, commission_earned)
-             VALUES ($1, 'referral_bonus', $2, $3, 10.0, $4)`,
-            [playerAgentRecruiterId, refCode, numAmount, referralBonusEarned]
-          );
-        } else if (playerReferrerId) {
-          await client.query(
-            `UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE user_id = $2`,
-            [referralBonusEarned, playerReferrerId]
-          );
-          await client.query(
-            `INSERT INTO wallet_transactions 
-              (user_id, type, amount, balance_after, reference_code, status, payment_method, description)
-             VALUES ($1, 'referral_bonus', $2, (SELECT balance FROM wallets WHERE user_id = $1), $3, 'completed', 'bonus', '10% Referral Bonus on friend first deposit')`,
-            [playerReferrerId, referralBonusEarned, `REF-${Date.now().toString().slice(-6)}`]
-          );
-        }
-      }
+      // 3b. Check first deposit referral reward (one-time only, guarded against repeat/self-referrals)
+      const referralResult = await creditFirstDepositReferralReward(client, {
+        playerId: player.id,
+        depositAmount: numAmount,
+        hasDeposited: Boolean(player.has_deposited),
+        agentRecruiterId: player.agent_id,
+        referrerId: player.referred_by,
+        affiliateId: player.affiliate_id,
+        agentSourceId: refCode
+      });
+      const referralBonusEarned = referralResult.amount;
 
       // 4. Atomically upsert player wallet
       await client.query(
@@ -2361,49 +2338,21 @@ router.post('/deposit-requests/:id/approve', requireAgent, async (req: Authentic
       // F. Award 1.5x Coins via coinService (using same transaction client)
       await coinService.awardCoinsForDeposit(depReq.player_id, depositAmount, depReq.transaction_code, client);
 
-      // G. Check if this is the player's first deposit (Referral bonus: 10% of first deposit)
+      // G. Check if this is the player's first deposit (one-time referral reward)
       const playerUserRes = await client.query(
-        `SELECT has_deposited, referred_by, agent_id FROM users WHERE id = $1 FOR UPDATE`,
+        `SELECT has_deposited, referred_by, agent_id, affiliate_id FROM users WHERE id = $1 FOR UPDATE`,
         [depReq.player_id]
       );
-      const isFirstDeposit = !playerUserRes.rows[0]?.has_deposited;
-      const playerAgentRecruiterId = playerUserRes.rows[0]?.agent_id;
-      const playerReferrerId = playerUserRes.rows[0]?.referred_by;
-
-      let referralBonusEarned = 0;
-      if (isFirstDeposit) {
-        // Customer Rule: 10% Referral Bonus on first deposit is strictly for the recruiter who referred the player
-        referralBonusEarned = Math.round(depositAmount * 0.10 * 100) / 100;
-
-        if (playerAgentRecruiterId) {
-          // Credit recruiting agent who shared their invite link
-          await client.query(
-            `UPDATE agent_profiles 
-             SET commission_balance = COALESCE(commission_balance, 0.00) + $1, 
-                 updated_at = NOW() 
-             WHERE id = $2`,
-            [referralBonusEarned, playerAgentRecruiterId]
-          );
-          await client.query(
-            `INSERT INTO agent_commissions 
-              (agent_id, source_type, source_id, amount, commission_rate, commission_earned)
-             VALUES ($1, 'referral_bonus', $2, $3, 10.0, $4)`,
-            [playerAgentRecruiterId, requestId, depositAmount, referralBonusEarned]
-          );
-        } else if (playerReferrerId) {
-          // Credit peer player wallet
-          await client.query(
-            `UPDATE wallets SET balance = balance + $1, updated_at = NOW() WHERE user_id = $2`,
-            [referralBonusEarned, playerReferrerId]
-          );
-          await client.query(
-            `INSERT INTO wallet_transactions 
-              (user_id, type, amount, balance_after, reference_code, status, payment_method, description)
-             VALUES ($1, 'referral_bonus', $2, (SELECT balance FROM wallets WHERE user_id = $1), $3, 'completed', 'bonus', '10% Referral Bonus on friend first deposit')`,
-            [playerReferrerId, referralBonusEarned, `REF-${Date.now().toString().slice(-6)}`]
-          );
-        }
-      }
+      const referralResult = await creditFirstDepositReferralReward(client, {
+        playerId: depReq.player_id,
+        depositAmount,
+        hasDeposited: Boolean(playerUserRes.rows[0]?.has_deposited),
+        agentRecruiterId: playerUserRes.rows[0]?.agent_id,
+        referrerId: playerUserRes.rows[0]?.referred_by,
+        affiliateId: playerUserRes.rows[0]?.affiliate_id,
+        agentSourceId: requestId
+      });
+      const referralBonusEarned = referralResult.amount;
 
       // H. Mark Player as has_deposited (DO NOT set or overwrite agent_id!)
       await client.query(
